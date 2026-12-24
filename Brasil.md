@@ -122,7 +122,8 @@ npm install && npm run build                      # → server_with_dependencies
 frida -U "WhatsApp" -l server_with_dependencies.js
 
 # na máquina que roda o whalibmob — ele escuta na 1119 (WhatsApp) / 1120 (Business)
-export WA_FRIDA_HOST=192.168.1.50
+adb forward tcp:1119 tcp:1119                     # iOS: iproxy 1119 1119
+export WA_FRIDA_HOST=127.0.0.1
 wa registration --request-code 5511987654321
 ```
 
@@ -726,9 +727,9 @@ wa>
 
 Status possíveis: `registered` · `registered_blocked` · `not_registered` · `cooldown` · `unknown`
 
-A verificação não é silenciosa: quando a primeira consulta não resolve, ela solicita um
-código de verdade, primeiro por um WhatsApp existente e depois por SMS, então um código
-pode chegar ao número.
+A verificação é silenciosa: responde `unknown` quando a consulta não resolve. Com
+`--send-code` ela solicita em seguida um código de verdade, primeiro por um WhatsApp
+existente e depois por SMS, então um código pode chegar ao número.
 
 ### CLI Conectar
 
@@ -2824,7 +2825,7 @@ adb forward tcp:1119 tcp:1119     # Android
 iproxy 1119 1119                  # iOS (libimobiledevice)
 ```
 
-Como alternativa, se o celular estiver no mesmo Wi-Fi, use o IP da rede local dele diretamente.
+O script escuta apenas no endereço de loopback do celular, então o acesso é por USB, desta forma, e não pelo Wi-Fi: ele responde a quem conseguir se conectar.
 
 #### 4. Aponte o whalibmob para ele
 
@@ -4012,7 +4013,7 @@ Os módulos `http`/`https` do Node ignoram completamente as variáveis de ambien
 
 Agora todos eles passam pelo proxy.
 
-Se o `socks` não estiver instalado, ou um proxy estiver inacessível, você recebe uma mensagem dizendo isso em vez de uma falha silenciosa. Com uma URL de proxy que não pode ser interpretada, o registro e o socket de mensagens mobile falham com um erro, enquanto as outras conexões (as consultas de versão, a mídia, o socket web) saem direto, sem o proxy. No caso raro de o pacote estar em um lugar onde o `require()` não o encontra, o `WA_SOCKS_LIB` recebe um caminho absoluto até ele.
+Se o `socks` não estiver instalado, ou um proxy estiver inacessível, você recebe uma mensagem dizendo isso em vez de uma falha silenciosa. Com uma URL de proxy que não pode ser interpretada, todas as conexões falham com um erro: nenhuma sai direto, sem o proxy.
 
 ## Salvando e Restaurando Sessões
 
@@ -6363,9 +6364,10 @@ const result = await checkNumberStatus('919634847671')
 console.log(result.status)
 ```
 
-Ela pergunta ao `/exist` primeiro. Quando isso não resolve, pede um código de
-verdade (`wa_old`, depois `sms`), então o número pode receber uma mensagem de
-verificação, e `not_registered` significa que um SMS acabou de ser enviado.
+Ela pergunta apenas ao `/exist` e responde `unknown` quando isso não resolve. Com
+`checkNumberStatus(numero, { requestCode: true })` — `--send-code` na CLI — pede
+em seguida um código de verdade (`wa_old`, depois `sms`): o número pode receber uma
+mensagem de verificação, e `not_registered` significa que um SMS acabou de ser enviado.
 
 Verifique vários números de uma vez enquanto estiver conectado:
 

@@ -679,10 +679,13 @@ export interface LocationSendOptions extends SendOptions {
   jpegThumbnail?: Buffer;
 }
 
-/** What every `send*` call resolves to once the server has acked the stanza. */
+/** What every `send*` call resolves to once the server has acked the stanza, or after 20 seconds without its answer. */
 export interface SendResult {
   id: string;
-  /** `'sent'` on a normal send; `'deleted_locally'` from a local-only delete. */
+  /**
+   * `'sent'` when the server acknowledged it; `'unconfirmed'` when it did not answer in 20 seconds, so it may
+   * have arrived or not; `'deleted_locally'` from a local-only delete.
+   */
   status: string;
 }
 
@@ -1456,12 +1459,14 @@ export interface WhalibmobEvents {
   message: (msg: IncomingMessage) => void;
   /** `ids` holds every message the receipt covers; `id` is the first of them. */
   receipt: (r: { type: string; id: string; ids: string[]; from: Jid; participant: Jid | null }) => void;
-  presence: (p: { from: Jid; available: boolean }) => void;
+  /** `type` is there while someone types or records in a chat, with `participant` in a group. */
+  presence: (p: { from: Jid; available: boolean; type?: 'composing' | 'recording' | 'paused'; participant?: Jid }) => void;
   call: (c: CallEvent) => void;
   notification: (n: { type: string; attrs: any; node: any }) => void;
   decrypt_error: (e: { id: string; from: Jid; participant?: Jid; err: Error }) => void;
   /** A contact's identity key changed; their sessions were dropped and will be rebuilt. */
-  identity_change: (e: { jid: Jid; user: string; ts: number }) => void;
+  /** `source: 'session'` when it was seen in a message or a key bundle rather than announced by the server. */
+  identity_change: (e: { jid: Jid; user: string; ts: number; source?: 'session' }) => void;
   session_refresh: (e: { node: any }) => void;
 
   group_update: (u: {
@@ -2351,7 +2356,11 @@ export interface NumberStatusResult {
   status: NumberStatus;
   note: string;
 }
-export declare function checkNumberStatus(phoneNumber: string): Promise<NumberStatusResult>;
+/**
+ * Asks /exist only. `requestCode: true` goes on, when that does not settle it, to request a real verification code
+ * (`wa_old`, then `sms`): whoever has the number receives it.
+ */
+export declare function checkNumberStatus(phoneNumber: string, opts?: { requestCode?: boolean }): Promise<NumberStatusResult>;
 /** The choice inside a 'message' event, its decoded content or a raw Message buffer; null otherwise. */
 export declare function getInteractiveResponse(msg: unknown): InteractiveResponse | null;
 
@@ -3014,6 +3023,8 @@ export declare const BinaryNode: LibModule;
 export declare const Noise: LibModule;
 export declare const WebSocketStream: LibModule;
 export declare const Socks: LibModule;
+/** `whalibmob/lib/secureFile` — private, atomic writes for the session files. */
+export declare const SecureFile: LibModule;
 export declare const OfflineNodeProcessor: LibModule;
 export declare const Constants: LibModule;
 export declare const Logger: LibModule;

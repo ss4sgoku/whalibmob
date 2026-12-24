@@ -2,8 +2,17 @@
 'use strict';
 
 // Load .env from the current working directory (silently — no error if
-// missing).
-try { require('dotenv').config(); } catch (_) {}
+// missing). Only this program's own settings are taken from it: the directory
+// may be one somebody else filled, and PATH or NODE_TLS_REJECT_UNAUTHORIZED out
+// of a file there would choose what runs here and who is trusted. A variable
+// already in the environment wins.
+try {
+  const found = require('dotenv').parse(require('fs').readFileSync('.env'));
+  for (const [name, value] of Object.entries(found)) {
+    if (!/^(WA_[A-Z0-9_]+|SOCKS_PROXY|TOR_PROXY)$/.test(name)) continue;
+    if (process.env[name] === undefined) process.env[name] = value;
+  }
+} catch (_) {}
 
 // ─── Wire trace
 // ─────────────────────────────────────────────────────────────── Full protocol
@@ -59,6 +68,7 @@ const {
 const { assertMeId, initAuthCreds } = require('./lib/auth-utils');
 const { defaultBaseDir, sessionDirFor, storeFileFor, webStoreFileFor,
         listSessions, migrateSession, isLegacyLayout } = require('./lib/SessionPaths');
+const { ensurePrivateDir, writePrivateFile, writeNewPrivateFile, keepCopy } = require('./lib/secureFile');
 // Everything the link commands do and say. This file only reads their
 // arguments, asks y/N, and prints what comes back.
 const LinkCli = require('./lib/cli/linkCommands');
@@ -269,12 +279,20 @@ const VERSION = (() => {
 
 // ─── output helpers ───────────────────────────────────────────────────────────
 
-const out  = (s) => process.stdout.write(s + '\n');
-const warn = (s) => process.stderr.write('warning: ' + s + '\n');
-const fail = (s) => { process.stderr.write('error: ' + s + '\n'); };
+// Much of what is printed was written by somebody else: a message, a name, a
+// file name. A terminal obeys the control characters in it — clearing the
+// screen, rewriting lines above, setting the clipboard — so none reach it, nor
+// the marks that make text read in another order than it is written.
+const plain = (s) => String(s).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
 
+const out  = (s) => process.stdout.write(plain(s) + '\n');
+const warn = (s) => process.stderr.write('warning: ' + plain(s) + '\n');
+const fail = (s) => { process.stderr.write('error: ' + plain(s) + '\n'); };
+
+// A value of several lines keeps to its column, so that none of them can pass
+// for a line of this program's own.
 function kv(label, value) {
-  out('  ' + label.padEnd(20) + '  ' + value);
+  out('  ' + label.padEnd(20) + '  ' + String(value).replace(/\r\n?/g, '\n').replace(/\n/g, '\n' + ' '.repeat(24)));
 }
 
 function hr() { out('  ' + '─'.repeat(56)); }
@@ -448,7 +466,7 @@ function readConfig() {
 
 function writeConfig(patch) {
   const merged = Object.assign(readConfig(), patch);
-  try { fs.writeFileSync(configPath(), JSON.stringify(merged, null, 2)); } catch (_) {}
+  try { writePrivateFile(configPath(), JSON.stringify(merged, null, 2)); } catch (_) {}
   return merged;
 }
 
@@ -496,7 +514,7 @@ function askSessionDir(cmd, explicit) {
       rl.close();
       const dir = resolveAuthFolder(answer) || fallback;
       try {
-        fs.mkdirSync(dir, { recursive: true });
+        ensurePrivateDir(dir);
         writeConfig({ sessionDir: dir });
         out('  sessions will be kept in ' + dir);
         out('');
@@ -867,8 +885,15 @@ function storeErrorEvent(e, held, context) {
   if (held) out(LinkCli.formatHeldBack(held));
 }
 
+// Who sent the last messages seen here, by id: /read in a group needs it.
+const _senderOf = new Map();
+
 function attachEvents(client) {
   client.on('message', (msg) => {
+    if (msg.participant && msg.id) {
+      _senderOf.set(msg.id, msg.participant);
+      if (_senderOf.size > 2000) _senderOf.delete(_senderOf.keys().next().value);
+    }
     _rl && _rl.pause();
     out('');
     hr();
@@ -1005,7 +1030,7 @@ function attachEvents(client) {
   });
 
   client.on('node', (node) => {
-    if (!node || !node.description) return;
+    if (!node || !node.description || node.description === 'chatstate') return;
     const tag = node.description;
     // Only log unexpected incoming nodes (not handled internally)
     _rl && _rl.pause();
@@ -1198,9 +1223,9 @@ function registrationPrompts() {
       // nothing useful to say about it in a terminal.
       for (const [what, buf, ext] of [['image', image, 'png'], ['audio', audio, 'mp3']]) {
         if (!buf || !buf.length) continue;
-        const file = path.join(os.tmpdir(), 'whalibmob-captcha-' + Date.now() + '.' + ext);
+        const file = path.join(os.tmpdir(), 'whalibmob-captcha-' + require('crypto').randomBytes(8).toString('hex') + '.' + ext);
         try {
-          fs.writeFileSync(file, buf);
+          writeNewPrivateFile(file, buf);
           out('  ' + what + ' saved to  ' + file + '  (' + buf.length + ' bytes)');
         } catch (e) {
           out('  could not save the ' + what + ': ' + e.message);
@@ -2371,7 +2396,15 @@ async function handleLine(line) {
           out('marked read');
           break;
         }
-        _client.markRead(jid, ids);
+        // In a group a receipt names whose message was read, so there is one for
+        // each sender. A message this shell did not see goes without a name.
+        const bySender = new Map();
+        for (const id of ids) {
+          const sender = jid.endsWith('@g.us') ? (_senderOf.get(id) || null) : null;
+          if (!bySender.has(sender)) bySender.set(sender, []);
+          bySender.get(sender).push(id);
+        }
+        for (const [participant, own] of bySender) _client.markRead(jid, own, participant ? { participant } : undefined);
         out('marked read  ' + ids.length + ' message(s) in ' + jid);
         break;
       }
@@ -2903,9 +2936,9 @@ async function handleLine(line) {
 
         if (sub === 'check') {
           const ph = normalizePhone(p[2]);
-          if (!ph) { fail('usage: /reg check <phone>'); break; }
+          if (!ph) { fail('usage: /reg check <phone> [--send-code]'); break; }
           out('checking...');
-          const r = await checkNumberStatus(ph);
+          const r = await checkNumberStatus(ph, { requestCode: p.includes('--send-code') });
           out('  status  ' + r.status);
           if (r.note) out('  note    ' + r.note);
         }
@@ -2934,6 +2967,8 @@ async function handleLine(line) {
             const fresh = await assertRegistrationKeys(store, waVersion);
             if (!fresh) {
               out('  device keys already registered — generating new keys...');
+              const kept = keepCopy(sessFile);
+              if (kept) out('  the old ones are kept in ' + kept);
               store = initAuthCreds(ph, { name: regName });
               saveStore(store, sessFile);
               out('  new keys saved — proceed with code below');
@@ -3273,7 +3308,7 @@ async function handleLine(line) {
 
 // Options that are switches: on when present, and never followed by a value, so
 // `wa connect --no-message-store <phone>` keeps the phone as the phone.
-const SWITCHES = new Set(['no-message-store', 'reset-message-store', 'unlock-message-store', 'sms', 'pair', 'business', 'all', 'download']);
+const SWITCHES = new Set(['no-message-store', 'reset-message-store', 'unlock-message-store', 'sms', 'pair', 'business', 'all', 'download', 'send-code']);
 // What `--switch=value` may say.
 const SWITCH_VALUES = { 'true': true, 'yes': true, 'on': true, '1': true,
                         'false': false, 'no': false, 'off': false, '0': false };
@@ -3332,6 +3367,7 @@ usage:
   wa registration --request-code <phone> [--name "Your Name"]
   wa registration --register <phone> --code <code> [--name "Your Name"]
   wa registration --check <phone>
+                                            (--send-code: settle it with a real code, which the number receives)
                                             (wa reg is short for wa registration)
   wa apk-material <base.apk> [split.apk ...]  read the Android token material
   wa apk-material --download                  fetch that APK from Google Play
@@ -3631,8 +3667,8 @@ async function main() {
         );
       }
       if (flags.version) material.apkVersion = String(flags.version);
-      if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
-      fs.writeFileSync(outFile, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
+      ensurePrivateDir(_sessDir);
+      writePrivateFile(outFile, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
       kv('package', material.packageName);
       kv('version', material.apkVersion
         ? material.apkVersion + (material.apkVersionCode ? '  (code ' + material.apkVersionCode + ')' : '')
@@ -3682,7 +3718,7 @@ async function main() {
     if (flags.check !== undefined) {
       out('checking +' + phone + '...');
       try {
-        const r = await checkNumberStatus(phone);
+        const r = await checkNumberStatus(phone, { requestCode: !!flags['send-code'] });
         out('  status  ' + r.status);
         if (r.note) out('  note    ' + r.note);
       } catch (e) { fail(e.message); }
@@ -3697,7 +3733,7 @@ async function main() {
       if (!ph) { fail('phone number required'); process.exit(1); }
       // Before anything is saved: a session keeps the platform it began with.
       if (refuseFlashOnIos(ph, method)) process.exit(1);
-      if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
+      ensurePrivateDir(_sessDir);
       // Same file the shell's /reg code writes: a number already filed loose in
       // the base directory stays there, a new one gets a directory of its own.
       sessionDirFor(_sessDir, ph, { create: true });
@@ -3719,6 +3755,8 @@ async function main() {
         const fresh = await assertRegistrationKeys(store, waVersion);
         if (!fresh) {
           out('  device keys already registered — generating new keys...');
+          const kept = keepCopy(sessFile);
+          if (kept) out('  the old ones are kept in ' + kept);
           store = initAuthCreds(ph, { name: regName });
           saveStore(store, sessFile);
         }
@@ -3757,7 +3795,7 @@ async function main() {
         const r = await verifyCode(store, code,
           Object.assign(registrationPrompts(), { onProgress: out, name: regName }));
         if (r && (r.status === 'ok' || r.status === 'sent' || r.status === 'verified')) {
-          if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
+          ensurePrivateDir(_sessDir);
           const finalStore = r.store || store;
           finalStore.registered  = true;
           finalStore.codePending = false;

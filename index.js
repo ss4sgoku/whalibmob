@@ -4,6 +4,7 @@ const { WhalibmobClient, checkNumberStatus, fetchIosVersion, fetchWaVersion, ass
 const { getDeviceConfig } = require('./lib/DeviceConfig');
 const { fetchAndroidVersion, currentVersionFor, refreshSessionVersion } = require('./lib/Registration');
 const SessionPaths = require('./lib/SessionPaths');
+const SecureFile = require('./lib/secureFile');
 const PrimaryLinking = require('./lib/PrimaryLinking');
 const PrimaryLinkCrypto = require('./lib/PrimaryLinkCrypto');
 const PrimaryLinkQr = require('./lib/PrimaryLinkQr');
@@ -161,7 +162,7 @@ const Messages = {
 // The decoders behind the inline thumbnails, and the encoder that makes them.
 // lib/image/index.js is the whole story for most callers; the per-format
 // modules are here for the rest.
-const Image = Object.assign({}, require('./lib/image'), {
+const Image = Object.assign({}, require('./lib/image'), require('./lib/image/limits'), {
   Jpeg:        require('./lib/image/Jpeg'),
   JpegEncoder: require('./lib/image/JpegEncoder'),
   Png:         require('./lib/image/Png'),
@@ -181,6 +182,7 @@ const Signal = Object.assign({},
   require('./lib/signal/SignalProtocol'),
   require('./lib/signal/SignalStore'),
   require('./lib/signal/SenderKey'),
+  require('./lib/signal/exitFlush'),
   {
     // The barrel, plus the modules it builds on, under `internals`. Added to a
     // copy so require('whalibmob/lib/signal/libsignal') stays what it is.
@@ -258,6 +260,8 @@ module.exports = {
   // Where a session's files live: one folder per number inside the
   // authentication folder. The same resolver the CLI uses.
   SessionPaths,
+  // Private, atomic file writes: what the session files are written with.
+  SecureFile,
   defaultBaseDir,
   sessionDirFor,
   storeFileFor,
