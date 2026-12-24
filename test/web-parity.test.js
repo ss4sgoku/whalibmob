@@ -39,6 +39,9 @@ test.before(async () => {
 
 test.after(() => new Promise(r => server.close(r)));
 
+// The test server is not one of WhatsApp's hosts, which a download refuses
+// unless it is told that the address is the caller's own.
+const fetchLocal = (url, key, name, opts) => downloadMedia(url, key, name, { ...opts, allowAnyHost: true });
 const serve = (buf) => { server._serve = buf; return base; };
 
 test('a download checks the encrypted digest by default, without being asked', async () => {
@@ -46,7 +49,7 @@ test('a download checks the encrypted digest by default, without being asked', a
   const { encrypted, sha256Enc, sha256Plain } =
     encryptMedia(plain, MEDIA_KEY, 'WhatsApp Image Keys');
 
-  const ok = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+  const ok = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
     fileEncSha256: sha256Enc, fileSha256: sha256Plain
   });
   assert.equal(ok.toString(), 'a picture of a cat');
@@ -57,7 +60,7 @@ test('a blob that is not the one the message described is refused', async () => 
     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
 
   await assert.rejects(
-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
       fileEncSha256: crypto.randomBytes(32)
     }),
     /fileEncSha256 mismatch/);
@@ -71,7 +74,7 @@ test('a plaintext that is not the file described is refused too', async () => {
     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
 
   await assert.rejects(
-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
       fileEncSha256: sha256Enc, fileSha256: crypto.randomBytes(32)
     }),
     /fileSha256 mismatch/);
@@ -83,7 +86,7 @@ test('a digest of the wrong length is a mismatch, not a crash', async () => {
     Buffer.from('x'), MEDIA_KEY, 'WhatsApp Image Keys');
 
   await assert.rejects(
-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
       fileEncSha256: Buffer.alloc(7)
     }),
     /fileEncSha256 is the wrong length/);
@@ -94,7 +97,7 @@ test('verify:false skips the digests but never the MAC', async () => {
     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
 
   // Wrong digests, but they are not looked at.
-  const out = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+  const out = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
     verify: false,
     fileEncSha256: crypto.randomBytes(32), fileSha256: crypto.randomBytes(32)
   });
@@ -104,7 +107,7 @@ test('verify:false skips the digests but never the MAC', async () => {
   const tampered = Buffer.from(encrypted);
   tampered[0] ^= 0xff;
   await assert.rejects(
-    downloadMedia(serve(tampered), MEDIA_KEY, 'WhatsApp Image Keys', { verify: false }),
+    fetchLocal(serve(tampered), MEDIA_KEY, 'WhatsApp Image Keys', { verify: false }),
     /MAC verification failed/);
 });
 
@@ -112,7 +115,7 @@ test('a message with no digests still downloads — there is nothing to check', 
   const { encrypted } = encryptMedia(
     Buffer.from('from history sync, no digests'), MEDIA_KEY, 'WhatsApp Document Keys');
 
-  const out = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Document Keys', {});
+  const out = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Document Keys', {});
   assert.equal(out.toString(), 'from history sync, no digests');
 });
 

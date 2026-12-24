@@ -78,7 +78,7 @@ function scenarioFile(dir, scenario) {
 }
 
 function env(dir, scenario) {
-  return { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1',
+  return { ...(process.env.TZ ? { TZ: process.env.TZ } : {}), PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1',
     WA_FAKE_CLIENT: scenarioFile(dir, scenario) };
 }
 

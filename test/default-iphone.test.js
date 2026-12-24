@@ -77,7 +77,7 @@ async function capture(fn) {
     const req = new EventEmitter(); req.write = () => {}; req.end = () => answer(cb);
     return req;
   };
-  https.get = (url, opts, cb) => { seen.push(opts.headers['User-Agent']); answer(cb); return new EventEmitter(); };
+  https.get = (url, opts, cb) => { seen.push(opts.headers['User-Agent']); answer(cb); return Object.assign(new EventEmitter(), { setTimeout() {} }); };
   try { await fn(); } finally { Object.assign(https, saved); }
   return seen;
 }
@@ -93,7 +93,7 @@ test('media requests name the phone of the session, not the default', async () =
 
     const c = Object.create(WhalibmobClient.prototype);
     c._store = { device }; c._mode = 'mobile';
-    c.queryPictureInfo = async () => ({ url: 'https://cdn.example/p' });
+    c.queryPictureInfo = async () => ({ url: 'https://pps.whatsapp.net/p' });
     await c.downloadProfilePicture('1@s.whatsapp.net');
     // No session at hand: the environment's phone, as before.
     await uploadMedia('image', Buffer.from('x'), ['media.example'], 'AUTH');
