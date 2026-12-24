@@ -1,0 +1,3676 @@
+diff --git a/.env.example b/.env.example
+index 98741bc..16ff091 100644
+--- a/.env.example
++++ b/.env.example
+@@ -174,9 +174,6 @@
+ # SOCKS_PROXY=socks5://user:pass@proxy.example.com:1080
+ # SOCKS_PROXY=socks5h://proxy.example.com:1080
+ # SOCKS_PROXY=socks4://proxy.example.com:1080
+-#
+-# Only if `socks` lives somewhere require() cannot find it:
+-# WA_SOCKS_LIB=/absolute/path/to/socks/build/index.js
+ 
+ # ─── Push token ──────────────────────────────────────────────────────────────
+ # Every WhatsApp on a real phone holds a push token — it is how the server wakes
+diff --git a/Brasil.md b/Brasil.md
+index 2e88751..92b4886 100644
+--- a/Brasil.md
++++ b/Brasil.md
+@@ -122,7 +122,8 @@ npm install && npm run build                      # → server_with_dependencies
+ frida -U "WhatsApp" -l server_with_dependencies.js
+ 
+ # na máquina que roda o whalibmob — ele escuta na 1119 (WhatsApp) / 1120 (Business)
+-export WA_FRIDA_HOST=192.168.1.50
++adb forward tcp:1119 tcp:1119                     # iOS: iproxy 1119 1119
++export WA_FRIDA_HOST=127.0.0.1
+ wa registration --request-code 5511987654321
+ ```
+ 
+@@ -726,9 +727,9 @@ wa>
+ 
+ Status possíveis: `registered` · `registered_blocked` · `not_registered` · `cooldown` · `unknown`
+ 
+-A verificação não é silenciosa: quando a primeira consulta não resolve, ela solicita um
+-código de verdade, primeiro por um WhatsApp existente e depois por SMS, então um código
+-pode chegar ao número.
++A verificação é silenciosa: responde `unknown` quando a consulta não resolve. Com
++`--send-code` ela solicita em seguida um código de verdade, primeiro por um WhatsApp
++existente e depois por SMS, então um código pode chegar ao número.
+ 
+ ### CLI Conectar
+ 
+@@ -2824,7 +2825,7 @@ adb forward tcp:1119 tcp:1119     # Android
+ iproxy 1119 1119                  # iOS (libimobiledevice)
+ ```
+ 
+-Como alternativa, se o celular estiver no mesmo Wi-Fi, use o IP da rede local dele diretamente.
++O script escuta apenas no endereço de loopback do celular, então o acesso é por USB, desta forma, e não pelo Wi-Fi: ele responde a quem conseguir se conectar.
+ 
+ #### 4. Aponte o whalibmob para ele
+ 
+@@ -4012,7 +4013,7 @@ Os módulos `http`/`https` do Node ignoram completamente as variáveis de ambien
+ 
+ Agora todos eles passam pelo proxy.
+ 
+-Se o `socks` não estiver instalado, ou um proxy estiver inacessível, você recebe uma mensagem dizendo isso em vez de uma falha silenciosa. Com uma URL de proxy que não pode ser interpretada, o registro e o socket de mensagens mobile falham com um erro, enquanto as outras conexões (as consultas de versão, a mídia, o socket web) saem direto, sem o proxy. No caso raro de o pacote estar em um lugar onde o `require()` não o encontra, o `WA_SOCKS_LIB` recebe um caminho absoluto até ele.
++Se o `socks` não estiver instalado, ou um proxy estiver inacessível, você recebe uma mensagem dizendo isso em vez de uma falha silenciosa. Com uma URL de proxy que não pode ser interpretada, todas as conexões falham com um erro: nenhuma sai direto, sem o proxy.
+ 
+ ## Salvando e Restaurando Sessões
+ 
+@@ -6363,9 +6364,10 @@ const result = await checkNumberStatus('919634847671')
+ console.log(result.status)
+ ```
+ 
+-Ela pergunta ao `/exist` primeiro. Quando isso não resolve, pede um código de
+-verdade (`wa_old`, depois `sms`), então o número pode receber uma mensagem de
+-verificação, e `not_registered` significa que um SMS acabou de ser enviado.
++Ela pergunta apenas ao `/exist` e responde `unknown` quando isso não resolve. Com
++`checkNumberStatus(numero, { requestCode: true })` — `--send-code` na CLI — pede
++em seguida um código de verdade (`wa_old`, depois `sms`): o número pode receber uma
++mensagem de verificação, e `not_registered` significa que um SMS acabou de ser enviado.
+ 
+ Verifique vários números de uma vez enquanto estiver conectado:
+ 
+diff --git a/CAMBIOS-AUDITORIA.md b/CAMBIOS-AUDITORIA.md
+new file mode 100644
+index 0000000..789682c
+--- /dev/null
++++ b/CAMBIOS-AUDITORIA.md
+@@ -0,0 +1,32 @@
++# Correcciones de la auditoría sobre whalibmob 5.42.1
++
++Lista de lo que cambia al usar esta copia. El detalle de cada fallo está en el informe de auditoría.
++
++## Lo que puede obligarte a tocar tu código
++
++| Antes | Ahora |
++|---|---|
++| Una sesión web dañada se tomaba por inexistente y se escribía otra encima | `connectWeb()` lanza `SESSION_UNREADABLE` y el archivo queda intacto |
++| `send*` devolvía `status: 'sent'` aunque el servidor no contestara | Tras 20 s sin respuesta devuelve `status: 'unconfirmed'` |
++| `hasWhatsapp()`, `queryBlockList()` y `queryStatusPrivacy()` devolvían una lista vacía o por defecto si no había respuesta | Lanzan un error |
++| `sendStatus()` publicaba a todos si no podía leer las exclusiones | Lanza un error; con `recipients` eliges tú los destinatarios |
++| `checkNumberStatus()` y `wa registration --check` pedían un código real si `/exist` no bastaba | Responden `unknown`. Para pedir el código: `{ requestCode: true }` o `--send-code` |
++| `downloadMedia()` descargaba de cualquier dirección | Solo https en los servidores de WhatsApp. `allowAnyHost: true`, en la función de `lib/MediaService`, es para direcciones que elijas tú |
++| Un proxy mal escrito se ignoraba y se salía directo | Todas las conexiones fallan |
++| `WA_SOCKS_LIB` cargaba código de la ruta indicada | Ya no existe |
++| El `.env` de la carpeta actual fijaba cualquier variable | Solo se leen `WA_*`, `SOCKS_PROXY` y `TOR_PROXY` |
++| La librería terminaba el proceso con Ctrl+C o SIGTERM | Guarda sus datos y, si tu programa atiende la señal, lo deja terminar a él |
++| Los scripts de Frida escuchaban en toda la red | Solo en el propio teléfono: hace falta `adb forward` o `iproxy` |
++
++## Lo que cambia sin que hagas nada
++
++- Los archivos de sesión quedan con permisos 0600 y las carpetas nuevas con 0700. Los que ya existían se ajustan al usarlos o reescribirlos. Si otro usuario del sistema los leía, dejará de poder hacerlo.
++- Los archivos dañados de Signal, historial y mensajes se conservan con el sufijo `.damaged-…`, y las claves reemplazadas al registrar con `.replaced-…`.
++- La conexión se cierra y se rehace tras tres pings sin respuesta.
++- `identity_change` también avisa, con `source: 'session'`, cuando la clave de un contacto cambia dentro de una sesión.
++- `presence` avisa cuando alguien escribe o graba, con el campo `type`.
++- Las imágenes de más de 40 megapíxeles (16 en GIF) ya no se decodifican dentro del proceso; se dejan a ffmpeg o a la librería de imágenes si están instalados.
++
++## Pruebas
++
++`test/security-hardening.test.js` reproduce los ataques. Se adaptaron tres pruebas que ya existían: `web-parity` y `default-iphone` usaban servidores que no son de WhatsApp, y `cli-link-flow` dependía de la zona horaria.
+diff --git a/cli.js b/cli.js
+index 1531faa..94c38c7 100755
+--- a/cli.js
++++ b/cli.js
+@@ -2,8 +2,17 @@
+ 'use strict';
+ 
+ // Load .env from the current working directory (silently — no error if
+-// missing).
+-try { require('dotenv').config(); } catch (_) {}
++// missing). Only this program's own settings are taken from it: the directory
++// may be one somebody else filled, and PATH or NODE_TLS_REJECT_UNAUTHORIZED out
++// of a file there would choose what runs here and who is trusted. A variable
++// already in the environment wins.
++try {
++  const found = require('dotenv').parse(require('fs').readFileSync('.env'));
++  for (const [name, value] of Object.entries(found)) {
++    if (!/^(WA_[A-Z0-9_]+|SOCKS_PROXY|TOR_PROXY)$/.test(name)) continue;
++    if (process.env[name] === undefined) process.env[name] = value;
++  }
++} catch (_) {}
+ 
+ // ─── Wire trace
+ // ─────────────────────────────────────────────────────────────── Full protocol
+@@ -59,6 +68,7 @@ const {
+ const { assertMeId, initAuthCreds } = require('./lib/auth-utils');
+ const { defaultBaseDir, sessionDirFor, storeFileFor, webStoreFileFor,
+         listSessions, migrateSession, isLegacyLayout } = require('./lib/SessionPaths');
++const { ensurePrivateDir, writePrivateFile, writeNewPrivateFile, keepCopy } = require('./lib/secureFile');
+ // Everything the link commands do and say. This file only reads their
+ // arguments, asks y/N, and prints what comes back.
+ const LinkCli = require('./lib/cli/linkCommands');
+@@ -269,12 +279,20 @@ const VERSION = (() => {
+ 
+ // ─── output helpers ───────────────────────────────────────────────────────────
+ 
+-const out  = (s) => process.stdout.write(s + '\n');
+-const warn = (s) => process.stderr.write('warning: ' + s + '\n');
+-const fail = (s) => { process.stderr.write('error: ' + s + '\n'); };
++// Much of what is printed was written by somebody else: a message, a name, a
++// file name. A terminal obeys the control characters in it — clearing the
++// screen, rewriting lines above, setting the clipboard — so none reach it, nor
++// the marks that make text read in another order than it is written.
++const plain = (s) => String(s).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '');
++
++const out  = (s) => process.stdout.write(plain(s) + '\n');
++const warn = (s) => process.stderr.write('warning: ' + plain(s) + '\n');
++const fail = (s) => { process.stderr.write('error: ' + plain(s) + '\n'); };
+ 
++// A value of several lines keeps to its column, so that none of them can pass
++// for a line of this program's own.
+ function kv(label, value) {
+-  out('  ' + label.padEnd(20) + '  ' + value);
++  out('  ' + label.padEnd(20) + '  ' + String(value).replace(/\r\n?/g, '\n').replace(/\n/g, '\n' + ' '.repeat(24)));
+ }
+ 
+ function hr() { out('  ' + '─'.repeat(56)); }
+@@ -448,7 +466,7 @@ function readConfig() {
+ 
+ function writeConfig(patch) {
+   const merged = Object.assign(readConfig(), patch);
+-  try { fs.writeFileSync(configPath(), JSON.stringify(merged, null, 2)); } catch (_) {}
++  try { writePrivateFile(configPath(), JSON.stringify(merged, null, 2)); } catch (_) {}
+   return merged;
+ }
+ 
+@@ -496,7 +514,7 @@ function askSessionDir(cmd, explicit) {
+       rl.close();
+       const dir = resolveAuthFolder(answer) || fallback;
+       try {
+-        fs.mkdirSync(dir, { recursive: true });
++        ensurePrivateDir(dir);
+         writeConfig({ sessionDir: dir });
+         out('  sessions will be kept in ' + dir);
+         out('');
+@@ -867,8 +885,15 @@ function storeErrorEvent(e, held, context) {
+   if (held) out(LinkCli.formatHeldBack(held));
+ }
+ 
++// Who sent the last messages seen here, by id: /read in a group needs it.
++const _senderOf = new Map();
++
+ function attachEvents(client) {
+   client.on('message', (msg) => {
++    if (msg.participant && msg.id) {
++      _senderOf.set(msg.id, msg.participant);
++      if (_senderOf.size > 2000) _senderOf.delete(_senderOf.keys().next().value);
++    }
+     _rl && _rl.pause();
+     out('');
+     hr();
+@@ -1005,7 +1030,7 @@ function attachEvents(client) {
+   });
+ 
+   client.on('node', (node) => {
+-    if (!node || !node.description) return;
++    if (!node || !node.description || node.description === 'chatstate') return;
+     const tag = node.description;
+     // Only log unexpected incoming nodes (not handled internally)
+     _rl && _rl.pause();
+@@ -1198,9 +1223,9 @@ function registrationPrompts() {
+       // nothing useful to say about it in a terminal.
+       for (const [what, buf, ext] of [['image', image, 'png'], ['audio', audio, 'mp3']]) {
+         if (!buf || !buf.length) continue;
+-        const file = path.join(os.tmpdir(), 'whalibmob-captcha-' + Date.now() + '.' + ext);
++        const file = path.join(os.tmpdir(), 'whalibmob-captcha-' + require('crypto').randomBytes(8).toString('hex') + '.' + ext);
+         try {
+-          fs.writeFileSync(file, buf);
++          writeNewPrivateFile(file, buf);
+           out('  ' + what + ' saved to  ' + file + '  (' + buf.length + ' bytes)');
+         } catch (e) {
+           out('  could not save the ' + what + ': ' + e.message);
+@@ -2371,7 +2396,15 @@ async function handleLine(line) {
+           out('marked read');
+           break;
+         }
+-        _client.markRead(jid, ids);
++        // In a group a receipt names whose message was read, so there is one for
++        // each sender. A message this shell did not see goes without a name.
++        const bySender = new Map();
++        for (const id of ids) {
++          const sender = jid.endsWith('@g.us') ? (_senderOf.get(id) || null) : null;
++          if (!bySender.has(sender)) bySender.set(sender, []);
++          bySender.get(sender).push(id);
++        }
++        for (const [participant, own] of bySender) _client.markRead(jid, own, participant ? { participant } : undefined);
+         out('marked read  ' + ids.length + ' message(s) in ' + jid);
+         break;
+       }
+@@ -2903,9 +2936,9 @@ async function handleLine(line) {
+ 
+         if (sub === 'check') {
+           const ph = normalizePhone(p[2]);
+-          if (!ph) { fail('usage: /reg check <phone>'); break; }
++          if (!ph) { fail('usage: /reg check <phone> [--send-code]'); break; }
+           out('checking...');
+-          const r = await checkNumberStatus(ph);
++          const r = await checkNumberStatus(ph, { requestCode: p.includes('--send-code') });
+           out('  status  ' + r.status);
+           if (r.note) out('  note    ' + r.note);
+         }
+@@ -2934,6 +2967,8 @@ async function handleLine(line) {
+             const fresh = await assertRegistrationKeys(store, waVersion);
+             if (!fresh) {
+               out('  device keys already registered — generating new keys...');
++              const kept = keepCopy(sessFile);
++              if (kept) out('  the old ones are kept in ' + kept);
+               store = initAuthCreds(ph, { name: regName });
+               saveStore(store, sessFile);
+               out('  new keys saved — proceed with code below');
+@@ -3273,7 +3308,7 @@ async function handleLine(line) {
+ 
+ // Options that are switches: on when present, and never followed by a value, so
+ // `wa connect --no-message-store <phone>` keeps the phone as the phone.
+-const SWITCHES = new Set(['no-message-store', 'reset-message-store', 'unlock-message-store', 'sms', 'pair', 'business', 'all', 'download']);
++const SWITCHES = new Set(['no-message-store', 'reset-message-store', 'unlock-message-store', 'sms', 'pair', 'business', 'all', 'download', 'send-code']);
+ // What `--switch=value` may say.
+ const SWITCH_VALUES = { 'true': true, 'yes': true, 'on': true, '1': true,
+                         'false': false, 'no': false, 'off': false, '0': false };
+@@ -3332,6 +3367,7 @@ usage:
+   wa registration --request-code <phone> [--name "Your Name"]
+   wa registration --register <phone> --code <code> [--name "Your Name"]
+   wa registration --check <phone>
++                                            (--send-code: settle it with a real code, which the number receives)
+                                             (wa reg is short for wa registration)
+   wa apk-material <base.apk> [split.apk ...]  read the Android token material
+   wa apk-material --download                  fetch that APK from Google Play
+@@ -3631,8 +3667,8 @@ async function main() {
+         );
+       }
+       if (flags.version) material.apkVersion = String(flags.version);
+-      if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
+-      fs.writeFileSync(outFile, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
++      ensurePrivateDir(_sessDir);
++      writePrivateFile(outFile, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
+       kv('package', material.packageName);
+       kv('version', material.apkVersion
+         ? material.apkVersion + (material.apkVersionCode ? '  (code ' + material.apkVersionCode + ')' : '')
+@@ -3682,7 +3718,7 @@ async function main() {
+     if (flags.check !== undefined) {
+       out('checking +' + phone + '...');
+       try {
+-        const r = await checkNumberStatus(phone);
++        const r = await checkNumberStatus(phone, { requestCode: !!flags['send-code'] });
+         out('  status  ' + r.status);
+         if (r.note) out('  note    ' + r.note);
+       } catch (e) { fail(e.message); }
+@@ -3697,7 +3733,7 @@ async function main() {
+       if (!ph) { fail('phone number required'); process.exit(1); }
+       // Before anything is saved: a session keeps the platform it began with.
+       if (refuseFlashOnIos(ph, method)) process.exit(1);
+-      if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
++      ensurePrivateDir(_sessDir);
+       // Same file the shell's /reg code writes: a number already filed loose in
+       // the base directory stays there, a new one gets a directory of its own.
+       sessionDirFor(_sessDir, ph, { create: true });
+@@ -3719,6 +3755,8 @@ async function main() {
+         const fresh = await assertRegistrationKeys(store, waVersion);
+         if (!fresh) {
+           out('  device keys already registered — generating new keys...');
++          const kept = keepCopy(sessFile);
++          if (kept) out('  the old ones are kept in ' + kept);
+           store = initAuthCreds(ph, { name: regName });
+           saveStore(store, sessFile);
+         }
+@@ -3757,7 +3795,7 @@ async function main() {
+         const r = await verifyCode(store, code,
+           Object.assign(registrationPrompts(), { onProgress: out, name: regName }));
+         if (r && (r.status === 'ok' || r.status === 'sent' || r.status === 'verified')) {
+-          if (!fs.existsSync(_sessDir)) fs.mkdirSync(_sessDir, { recursive: true });
++          ensurePrivateDir(_sessDir);
+           const finalStore = r.store || store;
+           finalStore.registered  = true;
+           finalStore.codePending = false;
+diff --git a/docs/attestation.md b/docs/attestation.md
+index e2ff125..049e0e3 100644
+--- a/docs/attestation.md
++++ b/docs/attestation.md
+@@ -43,8 +43,10 @@ npm install && npm run build                      # → server_with_dependencies
+ # attach it to WhatsApp on the device, with the Frida server running there
+ frida -U "WhatsApp" -l server_with_dependencies.js
+ 
+-# on the machine running whalibmob — it listens on 1119 (WhatsApp) / 1120 (Business)
+-export WA_FRIDA_HOST=192.168.1.50
++# on the machine running whalibmob — it listens on the phone's loopback address,
++# port 1119 (WhatsApp) / 1120 (Business), and is reached over USB
++adb forward tcp:1119 tcp:1119                     # iOS: iproxy 1119 1119
++export WA_FRIDA_HOST=127.0.0.1
+ wa registration --request-code 919634847671
+ ```
+ 
+diff --git a/docs/cli-getting-started.md b/docs/cli-getting-started.md
+index 1d418e4..4e1c156 100644
+--- a/docs/cli-getting-started.md
++++ b/docs/cli-getting-started.md
+@@ -225,9 +225,9 @@ wa>
+ 
+ Possible statuses: `registered` · `registered_blocked` · `not_registered` · `cooldown` · `unknown`
+ 
+-The check is not silent: when the first query does not settle it, it requests a
+-real code, over an existing WhatsApp first and then by SMS, so a code can reach
+-the number.
++The check is silent: it answers `unknown` when the query does not settle it. Add
++`--send-code` and it then requests a real code, over an existing WhatsApp first and
++then by SMS, so a code can reach the number.
+ 
+ ### CLI Connect
+ 
+diff --git a/docs/events-history.md b/docs/events-history.md
+index 75bd735..a17eb2d 100644
+--- a/docs/events-history.md
++++ b/docs/events-history.md
+@@ -90,7 +90,7 @@ main().catch(err => { console.error(err.message || err); process.exit(1) })
+ | `connection_replaced` | `{ message }` | Another client connected with this session and took it over. The client stops and does not reconnect |
+ | `decrypt_error` | `{ id, from, participant, err }` | Failed to decrypt an incoming message |
+ | `skdm_error` | `{ group, sender, err }` | A group sender key could not be read, so messages from that sender may not decrypt |
+-| `identity_change` | `{ jid, user, ts }` | A contact's identity key changed; every session and identity kept for them was dropped and the next message builds a fresh session. |
++| `identity_change` | `{ jid, user, ts }` | A contact's identity key changed; every session and identity kept for them was dropped and the next message builds a fresh session. With `source: 'session'` it was seen in a message or a key bundle instead of announced by the server, and the new key is already in use. |
+ | `session_refresh` | `{ node }` | The server sent another `<success>` on a connection that was already open |
+ | `media_conn_error` | Error | The server refused the media connection, so uploads have nowhere to go |
+ | `node_error` | `{ tag, node?, err }` | Handling one incoming stanza threw; the connection carries on |
+diff --git a/docs/internals.md b/docs/internals.md
+index d194935..7fb0d6a 100644
+--- a/docs/internals.md
++++ b/docs/internals.md
+@@ -140,7 +140,7 @@ wa registration --request-code 919634847671
+ ```
+ 
+ The CLI reads `.env` from the **current directory**, not from where whalibmob is
+-installed, so `cd` to the directory holding it before running. Whichever way you
++installed, and takes only `WA_*`, `SOCKS_PROXY` and `TOR_PROXY` from it, so `cd` to the directory holding it before running. Whichever way you
+ choose, the `DEVICE_IDENTITY` line of the `--debug` output tells you whether it took:
+ `ua="WhatsApp/… Android/17 Device/Google-Pixel_8_Pro"`. An `iOS/…` there
+ means the variables never arrived, or that the number already has a session.
+diff --git a/docs/messaging.md b/docs/messaging.md
+index f005c3e..744cbdc 100644
+--- a/docs/messaging.md
++++ b/docs/messaging.md
+@@ -643,7 +643,10 @@ const [def, ...rest] = await client.queryStatusPrivacy()
+ 
+ `contacts` sends to everyone in your address book, `blacklist` to everyone
+ except `list`, `whitelist` to `list` only. Your own JID is always included so
+-the post reaches your other devices.
++the post reaches your other devices. If the server does not say what the list is,
++or someone on it cannot be told apart from your other contacts (their phone number
++and LID are not known to be the same person), `sendStatus` throws instead of
++posting to them: pass `recipients` to name who it goes to.
+ 
+ Recipients are taken from the named contacts history sync brought; when there
+ are none, the people you have chats with stand in. If neither is known,
+diff --git a/docs/profile-privacy.md b/docs/profile-privacy.md
+index 3b88460..d3e501b 100644
+--- a/docs/profile-privacy.md
++++ b/docs/profile-privacy.md
+@@ -16,9 +16,10 @@ const result = await checkNumberStatus('919634847671')
+ console.log(result.status)
+ ```
+ 
+-It asks `/exist` first. When that does not settle it, it requests a real code
+-(`wa_old`, then `sms`), so the number may receive a verification message, and
+-`not_registered` means an SMS was just sent.
++It asks `/exist` only, and answers `unknown` when that does not settle it. With
++`checkNumberStatus(phone, { requestCode: true })` — `--send-code` in the CLI — it
++then requests a real code (`wa_old`, then `sms`): the number may receive a
++verification message, and `not_registered` means an SMS was just sent.
+ 
+ Check multiple numbers at once while connected:
+ 
+diff --git a/docs/proxy.md b/docs/proxy.md
+index 1249862..9a2a5c0 100644
+--- a/docs/proxy.md
++++ b/docs/proxy.md
+@@ -57,7 +57,7 @@ Node's `http`/`https` modules ignore proxy environment variables entirely — a
+ 
+ All of these now go through the proxy.
+ 
+-If `socks` is not installed, or a proxy is unreachable, you get a message saying so rather than a silent failure. With a proxy URL that cannot be parsed, registration and the mobile message socket fail with an error, while the other connections (the version lookups, media, the web socket) go out directly, without the proxy. In the rare case the package lives somewhere `require()` cannot find it, `WA_SOCKS_LIB` takes an absolute path to it.
++If `socks` is not installed, or a proxy is unreachable, you get a message saying so rather than a silent failure. With a proxy URL that cannot be parsed, every connection fails with an error: none goes out directly, without the proxy.
+ 
+ 
+ ---
+diff --git a/docs/registration.md b/docs/registration.md
+index 1385e85..fba7a7e 100644
+--- a/docs/registration.md
++++ b/docs/registration.md
+@@ -523,7 +523,8 @@ adb forward tcp:1119 tcp:1119     # Android
+ iproxy 1119 1119                  # iOS (libimobiledevice)
+ ```
+ 
+-Alternatively, if the phone is on the same Wi-Fi, use its LAN IP directly.
++The script listens on the phone's loopback address only, so it is reached over USB
++this way and not over Wi-Fi: it answers whoever can connect to it.
+ 
+ #### 4. Point whalibmob at it
+ 
+diff --git a/frida/android/server.js b/frida/android/server.js
+index 4338732..1f2e1ca 100644
+--- a/frida/android/server.js
++++ b/frida/android/server.js
+@@ -589,7 +589,11 @@ Java.perform(function () {
+             }
+         })
+ 
+-        server.listen(serverPort, () => {
++        // Loopback only: this answers anyone who can reach it. The computer gets here
++
++        // over USB, with "adb forward" or "iproxy".
++
++        server.listen(serverPort, "127.0.0.1", () => {
+             console.log("[*] Server ready on port", serverPort)
+         })
+     })
+diff --git a/frida/ios/server.js b/frida/ios/server.js
+index d2730b7..07078a0 100644
+--- a/frida/ios/server.js
++++ b/frida/ios/server.js
+@@ -177,7 +177,9 @@ setTimeout(() => {
+     })
+ 
+     const serverPort = bundleName === personalBundleName ? personalServerPort : businessServerPort
+-    server.listen(serverPort, () => {
++    // Loopback only: this answers anyone who can reach it. The computer gets here
++    // over USB, with "adb forward" or "iproxy".
++    server.listen(serverPort, "127.0.0.1", () => {
+         console.log("[*] Server ready on port", serverPort)
+     })
+ }, 1000)
+\ No newline at end of file
+diff --git a/index.d.ts b/index.d.ts
+index 0b256d9..06068bc 100644
+--- a/index.d.ts
++++ b/index.d.ts
+@@ -679,10 +679,13 @@ export interface LocationSendOptions extends SendOptions {
+   jpegThumbnail?: Buffer;
+ }
+ 
+-/** What every `send*` call resolves to once the server has acked the stanza. */
++/** What every `send*` call resolves to once the server has acked the stanza, or after 20 seconds without its answer. */
+ export interface SendResult {
+   id: string;
+-  /** `'sent'` on a normal send; `'deleted_locally'` from a local-only delete. */
++  /**
++   * `'sent'` when the server acknowledged it; `'unconfirmed'` when it did not answer in 20 seconds, so it may
++   * have arrived or not; `'deleted_locally'` from a local-only delete.
++   */
+   status: string;
+ }
+ 
+@@ -1456,12 +1459,14 @@ export interface WhalibmobEvents {
+   message: (msg: IncomingMessage) => void;
+   /** `ids` holds every message the receipt covers; `id` is the first of them. */
+   receipt: (r: { type: string; id: string; ids: string[]; from: Jid; participant: Jid | null }) => void;
+-  presence: (p: { from: Jid; available: boolean }) => void;
++  /** `type` is there while someone types or records in a chat, with `participant` in a group. */
++  presence: (p: { from: Jid; available: boolean; type?: 'composing' | 'recording' | 'paused'; participant?: Jid }) => void;
+   call: (c: CallEvent) => void;
+   notification: (n: { type: string; attrs: any; node: any }) => void;
+   decrypt_error: (e: { id: string; from: Jid; participant?: Jid; err: Error }) => void;
+   /** A contact's identity key changed; their sessions were dropped and will be rebuilt. */
+-  identity_change: (e: { jid: Jid; user: string; ts: number }) => void;
++  /** `source: 'session'` when it was seen in a message or a key bundle rather than announced by the server. */
++  identity_change: (e: { jid: Jid; user: string; ts: number; source?: 'session' }) => void;
+   session_refresh: (e: { node: any }) => void;
+ 
+   group_update: (u: {
+@@ -2351,7 +2356,11 @@ export interface NumberStatusResult {
+   status: NumberStatus;
+   note: string;
+ }
+-export declare function checkNumberStatus(phoneNumber: string): Promise<NumberStatusResult>;
++/**
++ * Asks /exist only. `requestCode: true` goes on, when that does not settle it, to request a real verification code
++ * (`wa_old`, then `sms`): whoever has the number receives it.
++ */
++export declare function checkNumberStatus(phoneNumber: string, opts?: { requestCode?: boolean }): Promise<NumberStatusResult>;
+ /** The choice inside a 'message' event, its decoded content or a raw Message buffer; null otherwise. */
+ export declare function getInteractiveResponse(msg: unknown): InteractiveResponse | null;
+ 
+@@ -3014,6 +3023,8 @@ export declare const BinaryNode: LibModule;
+ export declare const Noise: LibModule;
+ export declare const WebSocketStream: LibModule;
+ export declare const Socks: LibModule;
++/** `whalibmob/lib/secureFile` — private, atomic writes for the session files. */
++export declare const SecureFile: LibModule;
+ export declare const OfflineNodeProcessor: LibModule;
+ export declare const Constants: LibModule;
+ export declare const Logger: LibModule;
+diff --git a/index.js b/index.js
+index 4ee72fa..5c41496 100644
+--- a/index.js
++++ b/index.js
+@@ -4,6 +4,7 @@ const { WhalibmobClient, checkNumberStatus, fetchIosVersion, fetchWaVersion, ass
+ const { getDeviceConfig } = require('./lib/DeviceConfig');
+ const { fetchAndroidVersion, currentVersionFor, refreshSessionVersion } = require('./lib/Registration');
+ const SessionPaths = require('./lib/SessionPaths');
++const SecureFile = require('./lib/secureFile');
+ const PrimaryLinking = require('./lib/PrimaryLinking');
+ const PrimaryLinkCrypto = require('./lib/PrimaryLinkCrypto');
+ const PrimaryLinkQr = require('./lib/PrimaryLinkQr');
+@@ -161,7 +162,7 @@ const Messages = {
+ // The decoders behind the inline thumbnails, and the encoder that makes them.
+ // lib/image/index.js is the whole story for most callers; the per-format
+ // modules are here for the rest.
+-const Image = Object.assign({}, require('./lib/image'), {
++const Image = Object.assign({}, require('./lib/image'), require('./lib/image/limits'), {
+   Jpeg:        require('./lib/image/Jpeg'),
+   JpegEncoder: require('./lib/image/JpegEncoder'),
+   Png:         require('./lib/image/Png'),
+@@ -181,6 +182,7 @@ const Signal = Object.assign({},
+   require('./lib/signal/SignalProtocol'),
+   require('./lib/signal/SignalStore'),
+   require('./lib/signal/SenderKey'),
++  require('./lib/signal/exitFlush'),
+   {
+     // The barrel, plus the modules it builds on, under `internals`. Added to a
+     // copy so require('whalibmob/lib/signal/libsignal') stays what it is.
+@@ -258,6 +260,8 @@ module.exports = {
+   // Where a session's files live: one folder per number inside the
+   // authentication folder. The same resolver the CLI uses.
+   SessionPaths,
++  // Private, atomic file writes: what the session files are written with.
++  SecureFile,
+   defaultBaseDir,
+   sessionDirFor,
+   storeFileFor,
+diff --git a/lib/BinaryNode.js b/lib/BinaryNode.js
+index 594a986..8a7ee50 100644
+--- a/lib/BinaryNode.js
++++ b/lib/BinaryNode.js
+@@ -155,6 +155,9 @@ function _writeJid(jid, parts) {
+   }
+ }
+ 
++// The most one compressed stanza may inflate to. A frame carries 16 MiB at most.
++const MAX_STANZA_BYTES = 64 * 1024 * 1024;
++
+ class NodeDecoder {
+   constructor(buf) {
+     this.buf = buf;
+@@ -163,7 +166,7 @@ class NodeDecoder {
+     this.compressed = (flags & 2) !== 0;
+     if (this.compressed) {
+       const zlib = require('zlib');
+-      this.buf = zlib.inflateSync(this.buf.slice(this.offset));
++      this.buf = zlib.inflateSync(this.buf.slice(this.offset), { maxOutputLength: MAX_STANZA_BYTES });
+       this.offset = 0;
+     }
+   }
+diff --git a/lib/Client.js b/lib/Client.js
+index 25a1e5c..f84bd2f 100644
+--- a/lib/Client.js
++++ b/lib/Client.js
+@@ -299,6 +299,10 @@ const PING_INTERVAL_MS    = 25000;
+ const KEEPALIVE_INTERVAL  = 20000;
+ // How long a keepalive ping may go unanswered before it counts as missed.
+ const KEEPALIVE_TIMEOUT_MS = 10000;
++// How many messages may be waiting to be sent to us again.
++const MAX_RETRY_PENDING = 512;
++// How many pings in a row may go unanswered before the connection is dropped.
++const KEEPALIVE_MAX_MISSED = 3;
+ const RECONNECT_BACKOFF   = [1000, 2000, 4000, 8000, 15000, 30000];
+ 
+ // How many attempts an upload gets before it is left for the next check, and
+@@ -349,6 +353,8 @@ function _stripAdvField2(buf) {
+         shift += 7;
+         if (!(b & 0x80)) break;
+       }
++      // Not a length that fits: hand back what was given rather than guess.
++      if (len < 0 || len > buf.length - i) return buf;
+       if (fieldNum === 2) {
+         i += len; // skip accountSignatureKey
+       } else {
+@@ -1119,6 +1125,7 @@ class WhalibmobClient extends EventEmitter {
+     // client the server will not accept. Suppresses the reconnect loop.
+     this._fatal          = false;
+     this._closing        = false;
++    this._connectAttempt = 0;       // goes up with every disconnect()
+     // A session whose number is not in WhatsApp's canonical form is re-filed
+     // automatically on the first refused login. Set { autoFixNumber: false } to
+     // be told about it instead.
+@@ -1365,6 +1372,7 @@ class WhalibmobClient extends EventEmitter {
+       path.join(this._sessionDir, `${phoneNumber}.msgsecret.json`));
+ 
+     this._signal = SignalProtocol.fromStore(this._store, signalFile, skFile);
++    this._signal.onIdentityChange = address => this._onSessionIdentityChange(address);
+     this._devMgr = new DeviceManager(this);
+     this._devMgr.attachSession(this._sessionDir, phoneNumber);
+ 
+@@ -1471,7 +1479,9 @@ class WhalibmobClient extends EventEmitter {
+     if (this._mode === 'web') return this._connectWebSocket();
+ 
+     // Before the handshake, which reads the version straight out of the store.
++    const attempt = this._connectAttempt;
+     await this._refreshAnnouncedVersion();
++    this._throwIfClosing(attempt);
+ 
+     const socket = new NoiseSocket(this._store);
+     this._socket = socket;
+@@ -1479,17 +1489,34 @@ class WhalibmobClient extends EventEmitter {
+     // Recreate sender with updated socket reference
+     this._sender = new MessageSender(this);
+ 
+-    socket.on('open',  (sn)  => this._onOpen(sn));
+-    socket.on('node',  node  => this._onNode(node));
+-    socket.on('close', ()    => this._onClose());
+-    socket.on('error', err   => this._onSocketError(err));
++    this._bindSocket(socket);
+ 
+     // Pass reconnect attempt count into the Noise handshake ClientPayload
+     this._store.connectAttemptCount = this._reconnectTry;
+     await socket.connect();
++    this._throwIfClosing(attempt, socket);
+     return socket;
+   }
+ 
++  // disconnect() while a connection was being made: what came of it is closed.
++  // Counted, because a connect() that followed the disconnect() clears _closing
++  // and the older attempt would come up beside it.
++  _throwIfClosing(attempt, socket) {
++    if (!this._closing && attempt === this._connectAttempt) return;
++    if (socket) { try { socket.close(); } catch (_) {} }
++    throw new Boom('The client was disconnected while it was connecting', { statusCode: 428 });
++  }
++
++  // A socket speaks for the client only while it is the client's. The end of one
++  // that has been replaced must not take the new one down with it.
++  _bindSocket(socket) {
++    const current = () => this._socket === socket;
++    socket.on('open',  sn   => { if (current()) this._onOpen(sn); });
++    socket.on('node',  node => { if (current()) this._onNode(node); });
++    socket.on('close', ()   => { if (current() || !this._socket) this._onClose(); });
++    socket.on('error', err  => { if (current() || !this._socket) this._onSocketError(err); });
++  }
++
+   // ──────────────────────────────────────────────────────────────────────────
+   // WHATSAPP WEB (companion) MODE
+ 
+@@ -1564,6 +1591,7 @@ class WhalibmobClient extends EventEmitter {
+       path.join(this._sessionDir, `${phoneNumber}.web.msgsecret.json`));
+ 
+     this._signal = SignalProtocol.fromStore(this._store, signalFile, skFile);
++    this._signal.onIdentityChange = address => this._onSessionIdentityChange(address);
+     this._devMgr = new DeviceManager(this);
+     this._devMgr.attachSession(this._sessionDir, phoneNumber + '.web');
+ 
+@@ -1639,16 +1667,15 @@ class WhalibmobClient extends EventEmitter {
+     this._socket = socket;
+     this._sender = new MessageSender(this);
+ 
+-    socket.on('open',    (sn) => this._onOpen(sn));
++    this._bindSocket(socket);
+     socket.on('secured', ()   => {
+       _whaDbg('[DBG] WEB_CHANNEL_SECURED — awaiting pairing');
+       this.emit('web_ready_for_pairing');
+     });
+-    socket.on('node',  node => this._onNode(node));
+-    socket.on('close', ()   => this._onClose());
+-    socket.on('error', err  => this._onSocketError(err));
+ 
++    const attempt = this._connectAttempt;
+     await socket.connect();
++    this._throwIfClosing(attempt, socket);
+     return socket;
+   }
+ 
+@@ -2438,6 +2465,8 @@ class WhalibmobClient extends EventEmitter {
+     if (!(opts && opts.reconnect)) this._closing = true;
+     this._reconnecting = false;
+     this._reconnectTry = 0;
++    clearTimeout(this._reconnectTimer);
++    this._connectAttempt++;
+     this._stopQrRotation();
+     this._clearPasskeyState();
+     this._stopTimers();
+@@ -2554,7 +2583,16 @@ class WhalibmobClient extends EventEmitter {
+         ' already exists. Move it aside first.', { statusCode: 409 });
+     }
+ 
+-    const moved = [];
++    // Every name is checked before the first file moves, and what did move goes
++    // back if a later one cannot: half a session under each number is neither.
++    const renames = [];
++    const plan = (from, to, name, what) => {
++      if (fs.existsSync(to)) {
++        throw new Boom('Cannot rename session: ' + name +
++          ' already exists. Move it aside first.', { statusCode: 409 });
++      }
++      renames.push({ from, to, what });
++    };
+     for (const suffix of SESSION_SUFFIXES) {
+       // Files bound to the old number (the link journal) stay under it: a
+       // rename would leave a file its own binding check refuses to open.
+@@ -2562,12 +2600,7 @@ class WhalibmobClient extends EventEmitter {
+       const from = path.join(fromDir, current + suffix);
+       const to   = path.join(fromDir, canonical + suffix);
+       if (!fs.existsSync(from)) continue;
+-      if (fs.existsSync(to)) {
+-        throw new Boom('Cannot rename session: ' + canonical + suffix +
+-          ' already exists. Move it aside first.', { statusCode: 409 });
+-      }
+-      fs.renameSync(from, to);
+-      moved.push(suffix);
++      plan(from, to, canonical + suffix, suffix);
+     }
+ 
+     // The pre-key files carry the number in their names too, one per key.
+@@ -2576,13 +2609,17 @@ class WhalibmobClient extends EventEmitter {
+     const currentDigits = current.replace(/\D/g, '');
+     for (const name of preKeyFilesFor(fromDir, current)) {
+       const renamed = canonical + name.slice(currentDigits.length);
+-      const to      = path.join(fromDir, renamed);
+-      if (fs.existsSync(to)) {
+-        throw new Boom('Cannot rename session: ' + renamed +
+-          ' already exists. Move it aside first.', { statusCode: 409 });
++      plan(path.join(fromDir, name), path.join(fromDir, renamed), renamed, renamed);
++    }
++
++    const moved = [];
++    try {
++      for (const r of renames) { fs.renameSync(r.from, r.to); moved.push(r.what); }
++    } catch (err) {
++      for (const r of renames.slice(0, moved.length).reverse()) {
++        try { fs.renameSync(r.to, r.from); } catch (_) {}
+       }
+-      fs.renameSync(path.join(fromDir, name), to);
+-      moved.push(renamed);
++      throw err;
+     }
+ 
+     if (!moved.length) throw new Boom('No session files found for ' + current, { statusCode: 404 });
+@@ -2621,8 +2658,9 @@ class WhalibmobClient extends EventEmitter {
+     this._reconnectTry++;
+     this.emit('reconnecting', { delay, attempt: this._reconnectTry });
+ 
+-    setTimeout(async () => {
+-      if (!this._reconnecting) return;
++    clearTimeout(this._reconnectTimer);
++    this._reconnectTimer = setTimeout(async () => {
++      if (!this._reconnecting || this._closing) return;
+       try {
+         await this._connectSocket();
+         this._reconnecting = false;
+@@ -3233,6 +3271,8 @@ class WhalibmobClient extends EventEmitter {
+       this._appStateKeyRequests.set(key, now);
+       want.push(raw);
+     }
++    // Only a request that went out counts against the next one.
++    const forget = () => { for (const raw of want) this._appStateKeyRequests.delete(raw.toString('base64')); };
+     if (!want.length) return null;
+ 
+     const {
+@@ -3250,7 +3290,12 @@ class WhalibmobClient extends EventEmitter {
+     _whaDbg('[DBG] APP_STATE_KEY_REQUEST ' +
+       want.map(b => b.toString('hex')).join(', '));
+ 
+-    return this._sendPeerMessage(msgBuf, { push_priority: 'high' }, msgId);
++    try {
++      return await this._sendPeerMessage(msgBuf, { push_priority: 'high' }, msgId);
++    } catch (err) {
++      forget();
++      throw err;
++    }
+   }
+ 
+   /**
+@@ -3364,6 +3409,15 @@ class WhalibmobClient extends EventEmitter {
+         continue;
+       }
+ 
++      // A snapshot is the last resort: one whose own hash does not hold is not the
++      // state the account's devices wrote, and nothing of it is taken.
++      if (snapshotted && result.macOk === false) {
++        _whaDbg('[DBG] APP_STATE ' + name + ' snapshot failed its MAC — not applied');
++        this._appState.reset(name);
++        summary[name] = { applied: 0, snapshot: true, macOk: false };
++        continue;
++      }
++
+       this._appState.set(name, result.state);
+       applied += this._applyAppStateMutations(name, mutations);
+       summary[name] = {
+@@ -3710,6 +3764,7 @@ class WhalibmobClient extends EventEmitter {
+   // The keepalive ping, with its answer waited for.
+   _keepAlivePing() {
+     if (!this._socket || !this._connected) return;
++    const socket = this._socket;
+     this._sendIq(new BinaryNode('iq', {
+       id:    this._genMsgId(),
+       to:    's.whatsapp.net',
+@@ -3734,6 +3789,13 @@ class WhalibmobClient extends EventEmitter {
+           errorCount:  this._keepAliveErrors,
+           lastSuccess: this._keepAliveLastOk || null
+         });
++        // Nothing else will say that this connection is dead: TCP can hold one
++        // open for a quarter of an hour after the other end has gone. Closing it
++        // starts the reconnect.
++        if (this._keepAliveErrors >= KEEPALIVE_MAX_MISSED && this._socket && this._socket === socket) {
++          _whaDbg('[DBG] KEEPALIVE closing a connection that no longer answers');
++          this._socket.close();
++        }
+       })
+       .catch(() => {});
+   }
+@@ -3790,13 +3852,14 @@ class WhalibmobClient extends EventEmitter {
+       }
+ 
+       if      (tag === 'iq')           this._handleIq(node);
+-      else if (tag === 'message')      this._handleMessage(node);
++      else if (tag === 'message')      this._handleMessageNode(node);
+       // A contact's status update.
+-      else if (tag === 'status')       this._handleMessage(node);
++      else if (tag === 'status')       this._handleMessageNode(node);
+       else if (tag === 'receipt')      this._handleReceipt(node);
+       else if (tag === 'ack')          this._handleAck(node);
+       else if (tag === 'notification') this._handleNotification(node);
+       else if (tag === 'presence')     this._handlePresence(node);
++      else if (tag === 'chatstate')  { this._handleChatstate(node); this.emit('node', node); }
+       else if (tag === 'call')         this._handleCall(node);
+       else if (tag === 'ib')           this._handleIb(node);
+       else if (tag === 'success')      this.emit('session_refresh', { node }); // late success (re-auth)
+@@ -3810,6 +3873,15 @@ class WhalibmobClient extends EventEmitter {
+     }
+   }
+ 
++  // _handleMessage answers with a promise, which the try above cannot see fail.
++  _handleMessageNode(node) {
++    Promise.resolve(this._handleMessage(node)).catch(err => {
++      _whaDbg('[DBG] NODE_HANDLER_ERR tag=' + node.description + ' err=' + (err && err.message));
++      try { this.emit('node_error', { tag: node.description, node, err }); }
++      catch (e) { _whaErr('[NODE] node_error listener failed: ' + ((e && e.stack) || e)); }
++    });
++  }
++
+   // A stream error ends the connection; the reconnect in _onClose picks it up.
+   _handleStreamError(node) {
+     const attrs  = (node && node.attrs) || {};
+@@ -3974,7 +4046,7 @@ class WhalibmobClient extends EventEmitter {
+     if (!dmEncNode && participantsNode && Array.isArray(participantsNode.content)) {
+       for (const toNode of participantsNode.content) {
+         if (!toNode || toNode.description !== 'to') continue;
+-        const toJid = toNode.attrs && toNode.attrs.jid;
++        const toJid = toNode.attrs && toNode.attrs.jid ? String(toNode.attrs.jid) : '';
+         if (!toJid) continue;
+         const toPhone = toJid.split('@')[0].split(':')[0];
+         if (toPhone === this._store.phoneNumber) {
+@@ -4318,7 +4390,13 @@ class WhalibmobClient extends EventEmitter {
+       .then(async plaintext => {
+         opened = true;
+         this._resolveRetry(id);
++        // Sent by this account, from this or one of its other devices. In a group
++        // or a status the participant is who sent it.
++        const shared  = /@(g\.us|broadcast)$/.test(from);
++        const own     = this._isOwnUser(fromRaw) || this._isOwnUser(from) ||
++          (shared && (this._isOwnUser(partRaw) || this._isOwnUser(participant)));
+         const decoded = this._decodeMsg(plaintext);
++        plaintext     = this._dropForgedDeviceSent(decoded, plaintext, own, id);
+         _whaDbg('[DBG] DM_DECODED id=' + id + ' type=' + decoded.type + ' ptLen=' + (plaintext ? plaintext.length : 0) + ' hasSKDM=' + !!(decoded.skdm || decoded.type === 'senderKeyDistribution'));
+         // Before any of the returns below: every message that arrived is
+         // either stored or no longer in flight.
+@@ -4353,8 +4431,6 @@ class WhalibmobClient extends EventEmitter {
+         // A DeviceSentMessage is one we sent ourselves from another device.
+         const dsm  = decoded && decoded.deviceSentMeta;
+         const dest = dsm && dsm.destinationJid ? String(dsm.destinationJid) : null;
+-        // Sent by this account, from this or one of its other devices.
+-        const own  = this._isOwnUser(fromRaw) || this._isOwnUser(from);
+ 
+         if (decoded.type === 'protocol') {
+           _whaDbg('[DBG] PROTO subtype=' + decoded.subtype + ' id=' + id + ' own=' + own);
+@@ -4367,7 +4443,7 @@ class WhalibmobClient extends EventEmitter {
+         if (decoded.messageSecret) {
+           this._rememberMessageSecret(dest || from, dest || own ? this._ownBareJid() : from, id, decoded.messageSecret);
+         }
+-        this.emit('message', {
++        this._emitMessage({
+           id, from, participant, ts, decoded, node,
+           fromMe: !!dest || own,
+           chat:   toNonAdJid(dest || from)
+@@ -4382,12 +4458,39 @@ class WhalibmobClient extends EventEmitter {
+       })
+       .catch(err => {
+         _whaDbg('[DBG] DM_ERR id=' + id + ' err=' + (err && err.message));
+-        if (!opened) this._captureDecryptFailure(id, from);
++        // It was read. Whatever failed came after, and asking the sender for the
++        // message again would not mend it.
++        if (opened) return;
++        this._captureDecryptFailure(id, from);
+         this.emit('decrypt_error', { id, from, participant, err });
+         this._sendRetryRequest(id, node);
+       });
+   }
+ 
++  /**
++   * A DeviceSentMessage says "this account sent it, to that chat", and only a
++   * message that did come from this account may say so. Anyone can write the
++   * envelope: believed, it would file a stranger's words as our own in a chat of
++   * their choosing. From somebody else the claim is dropped and what is inside
++   * stays a message from whoever sent it.
++   *
++   * @returns {Buffer} the message to keep: the inner one when there was a claim
++   */
++  _dropForgedDeviceSent(decoded, plaintext, own, id) {
++    if (own || !decoded || !decoded.deviceSentMeta) return plaintext;
++    _whaDbg('[DBG] DEVICE_SENT from another account ignored id=' + id);
++    const inner = decoded.deviceSentMeta.messageRaw;
++    delete decoded.deviceSentMeta;
++    return inner || plaintext;
++  }
++
++  // The message, to the application. An error in its listener is its own: it is
++  // reported as that, and not taken for a message that could not be decrypted.
++  _emitMessage(message) {
++    try { this.emit('message', message); }
++    catch (err) { _whaErr('[MESSAGE] message listener failed: ' + ((err && err.stack) || err)); }
++  }
++
+   _decryptGroupMessage({ node, from, participant, fromRaw, partRaw, id, ts, skmsgNode }) {
+     const cipherBuf = Buffer.isBuffer(skmsgNode.content)
+       ? skmsgNode.content
+@@ -4405,16 +4508,17 @@ class WhalibmobClient extends EventEmitter {
+       .then(plaintext => {
+         opened = true;
+         this._resolveRetry(id);
++        // Sent to the group by this account from another of its devices.
++        const own     = this._isOwnUser(partRaw) || this._isOwnUser(participant);
+         const decoded = this._decodeMsg(plaintext);
++        plaintext     = this._dropForgedDeviceSent(decoded, plaintext, own, id);
+         this._captureIncoming({ node, id, from, participant, ts, senderPn: null, decoded, plaintext });
+         if (decoded.type === 'senderKeyDistribution') return;
+-        // Sent to the group by this account from another of its devices.
+-        const own = this._isOwnUser(partRaw) || this._isOwnUser(participant);
+         if (decoded.type === 'protocol' && !this._handleProtocolMessage(decoded, id, node, own)) return;
+         if (decoded.messageSecret) {
+           this._rememberMessageSecret(from, own ? this._ownBareJid() : participant, id, decoded.messageSecret);
+         }
+-        this.emit('message', {
++        this._emitMessage({
+           id, from, participant, ts, decoded, isGroup: true, node,
+           fromMe: own, chat: toNonAdJid(from)
+         });
+@@ -4423,7 +4527,8 @@ class WhalibmobClient extends EventEmitter {
+       .catch(err => {
+         _whaDbg('[DBG] GROUP_ERR id=' + id + ' from=' + from +
+           ' participant=' + participant + ' err=' + (err && err.message));
+-        if (!opened) this._captureDecryptFailure(id, from);
++        if (opened) return;
++        this._captureDecryptFailure(id, from);
+         this.emit('decrypt_error', { id, from, participant, err });
+         // Ask the sender to re-send with a fresh SenderKey distribution.
+         this._sendRetryRequest(id, node);
+@@ -5186,6 +5291,11 @@ class WhalibmobClient extends EventEmitter {
+       }
+     }
+     this._retryPending.set(msgId, { node: origNode, count, pkId });
++    // A message that is never sent again would stay here with the key it
++    // reserved, so past a point the oldest is given up on.
++    if (this._retryPending.size > MAX_RETRY_PENDING) {
++      this._resolveRetry(this._retryPending.keys().next().value);
++    }
+ 
+     // Use original message timestamp (not current time)
+     const origAttrs = (origNode && origNode.attrs) || {};
+@@ -5601,11 +5711,13 @@ class WhalibmobClient extends EventEmitter {
+     const groupJid = node.attrs && node.attrs.from ? String(node.attrs.from) : '';
+     if (!groupJid) return;
+     // Membership/settings just changed — the cached metadata is now stale.
+-    // The live _groupMembers set below stays authoritative for this session;
+-    // dropping the cache makes the next getGroupMetadata() re-read the server.
++    // Dropping it makes the next getGroupMetadata() re-read the server. The live
++    // member set is kept up to date below where the whole group is known; where
++    // it is not, none is started: a set holding just the one who joined would
++    // pass for the group, and a message would go to them alone.
++    const members  = this._groupMembers.get(groupJid) || null;
+     this.invalidateGroupMetadata(groupJid);
+-    if (!this._groupMembers.has(groupJid)) this._groupMembers.set(groupJid, new Set());
+-    const members  = this._groupMembers.get(groupJid);
++    if (members) this._groupMembers.set(groupJid, members);
+     const actor    = (node.attrs && node.attrs.participant) ? String(node.attrs.participant) : null;
+     const ts       = (node.attrs && node.attrs.t) ? parseInt(node.attrs.t, 10) : Math.floor(Date.now() / 1000);
+ 
+@@ -5621,8 +5733,13 @@ class WhalibmobClient extends EventEmitter {
+             const jid = String(p.attrs.jid);
+             targets.push(jid);
+             // A demoted admin is still a member.
+-            if (action === 'remove') members.delete(jid);
+-            else                     members.add(jid);
++            if (members) {
++              if (action === 'remove') {
++                // Listed under one name and removed under the other.
++                const gone = new Set(this._jidAndCounterpart(jid));
++                for (const m of [...members]) if (m === jid || gone.has(toNonAdJid(String(m)))) members.delete(m);
++              } else members.add(jid);
++            }
+           }
+         }
+         if (this._signal) {
+@@ -5630,11 +5747,11 @@ class WhalibmobClient extends EventEmitter {
+             this._signal.senderKeyStore.invalidateSKDM(groupJid);
+           }
+           if (action === 'remove') {
+-            const groupAddressingMode = this._groupAddressingMode.get(groupJid) || 'lid';
+-            const senderIdentity = (groupAddressingMode === 'lid' && this._myLid)
+-              ? this._myLid
+-              : `${this._store.phoneNumber}@s.whatsapp.net`;
+-            this._signal.senderKeyStore.delete(groupJid, senderIdentity);
++            // Our key goes under both of our names: whoever left holds it, and
++            // would read everything still sent under it.
++            for (const own of [this._myLid, this._ownBareJid()]) {
++              if (own) this._signal.senderKeyStore.delete(groupJid, own);
++            }
+             this._signal.senderKeyStore.invalidateSKDM(groupJid);
+           }
+         }
+@@ -5655,6 +5772,17 @@ class WhalibmobClient extends EventEmitter {
+ 
+   // ─── Presence ─────────────────────────────────────────────────────────────
+ 
++  // Someone typing or recording in a chat: <chatstate from participant?><composing media?/>.
++  _handleChatstate(node) {
++    const attrs = node.attrs || {};
++    const child = Array.isArray(node.content) ? node.content.find(c => c && c.description) : null;
++    if (!attrs.from || !child || !['composing', 'paused'].includes(child.description)) return;
++    const recording = child.description === 'composing' && child.attrs && child.attrs.media === 'audio';
++    const event = { from: String(attrs.from), available: true, type: recording ? 'recording' : child.description };
++    if (attrs.participant) event.participant = String(attrs.participant);
++    this.emit('presence', event);
++  }
++
+   _handlePresence(node) {
+     const attrs = node.attrs || {};
+     this.emit('presence', {
+@@ -6558,6 +6686,7 @@ class WhalibmobClient extends EventEmitter {
+   invalidateGroupMetadata(groupJid) {
+     const jid = makeJid(groupJid);
+     this._groupMetaCache.del(jid);
++    this._groupMembers.delete(jid);
+     this._groupMetaInflight.delete(jid);
+     _whaDbg('[DBG] GROUP_META invalidated ' + jid);
+   }
+@@ -6901,6 +7030,20 @@ class WhalibmobClient extends EventEmitter {
+     this.emit('identity_change', { jid: bare, user, ts });
+   }
+ 
++  // A contact's key came out different in a message or a key bundle. It is used
++  // from then on, as it always was, but not without saying so: it is a new phone
++  // or a reinstall, and it is also what somebody in the middle looks like.
++  _onSessionIdentityChange(address) {
++    const user  = String(address).slice(0, String(address).lastIndexOf('.'));
++    if (!user) return;
++    const onPn  = this._pnToLid && this._pnToLid.has(user);
++    const onLid = !onPn && ((this._lidToPn && this._lidToPn.has(user)) || user.length >= 14);
++    _whaDbg('[DBG] IDENTITY_CHANGE seen in a session address=' + address);
++    this.emit('identity_change', {
++      jid: user + (onLid ? '@lid' : '@s.whatsapp.net'), user, ts: Math.floor(Date.now() / 1000), source: 'session'
++    });
++  }
++
+   /**
+    * Fire-and-forget tcToken re-issuance after a peer's device identity changed.
+    *
+@@ -7515,10 +7658,10 @@ class WhalibmobClient extends EventEmitter {
+         new BinaryNode('side_list', {}, null)
+       ])
+     ]);
+-    const resp = await this._sendIq(node);
+-    if (!resp) return [];
++    // An empty list says that none of them has WhatsApp, so no answer is an error.
++    const resp = await this._iqOrThrow(node, 'hasWhatsapp');
+     const usync = findChild(resp, 'usync');
+-    if (!usync) return [];
++    if (!usync) throw new Boom('hasWhatsapp: the server answered without a result', { statusCode: 502 });
+     const list = findChild(usync, 'list');
+     if (!list || !Array.isArray(list.content)) return [];
+     return list.content
+@@ -7648,11 +7791,13 @@ class WhalibmobClient extends EventEmitter {
+     const { httpGetBuffer } = require('./MediaService');
+     return httpGetBuffer(info.url, {
+       web: this._mode === 'web',
+-      device: mediaDevice(this._store)
++      device: mediaDevice(this._store),
++      maxBytes: 32 * 1024 * 1024
+     });
+   }
+ 
+-  // Download and decrypt the media on a received message.
++  // Download and decrypt the media on a received message. The file is held in
++  // memory whole: `maxBytes` in opts sets the most to accept.
+   async downloadMedia(decoded, opts) {
+     opts = opts || {};
+     const d = (decoded && decoded.decoded) ? decoded.decoded : decoded;
+@@ -7677,6 +7822,7 @@ class WhalibmobClient extends EventEmitter {
+       web:           this._mode === 'web',
+       device:        mediaDevice(this._store),
+       verify:        opts.verify !== false,
++      maxBytes:      opts.maxBytes,
+       fileEncSha256: d.fileEncSha256,
+       fileSha256:    d.fileSha256
+     });
+@@ -7713,6 +7859,7 @@ class WhalibmobClient extends EventEmitter {
+       web:           this._mode === 'web',
+       device:        mediaDevice(this._store),
+       verify:        opts.verify !== false,
++      maxBytes:      opts.maxBytes || 32 * 1024 * 1024,
+       fileEncSha256: thumb.thumbnailEncSha256,
+       fileSha256:    thumb.thumbnailSha256
+     });
+@@ -7742,9 +7889,7 @@ class WhalibmobClient extends EventEmitter {
+       to:    's.whatsapp.net',
+       type:  'get'
+     }, null);
+-    const resp = await this._sendIq(node);
+-    if (!resp) return [];
+-    if (resp.attrs && resp.attrs.type === 'error') return [];
++    const resp = await this._iqOrThrow(node, 'block list');
+     return this._parseBlocklist(findChild(resp, 'list')).jids;
+   }
+ 
+@@ -8958,10 +9103,8 @@ class WhalibmobClient extends EventEmitter {
+       type:  'get'
+     }, [new BinaryNode('privacy', {}, null)]);
+ 
+-    const resp = await this._sendIq(node);
+-    if (!resp || (resp.attrs && resp.attrs.type === 'error')) {
+-      return [{ type: 'contacts', isDefault: true, list: [] }];
+-    }
++    // Not knowing who is kept out is not the same as nobody being kept out.
++    const resp = await this._iqOrThrow(node, 'status privacy');
+ 
+     const privacyNode = findChild(resp, 'privacy');
+     const out = [];
+@@ -8992,12 +9135,7 @@ class WhalibmobClient extends EventEmitter {
+   // the blacklist, and our own JID is added so the post lands on our own
+   // devices too.
+   async _getStatusRecipients() {
+-    let privacy;
+-    try {
+-      privacy = (await this.queryStatusPrivacy())[0];
+-    } catch (_) {
+-      privacy = { type: 'contacts', list: [] };
+-    }
++    const privacy = (await this.queryStatusPrivacy())[0];
+ 
+     const ownJid = String(this._store.phoneNumber) + '@s.whatsapp.net';
+     let recipients, source;
+@@ -9024,8 +9162,27 @@ class WhalibmobClient extends EventEmitter {
+         source = 'chats';
+       }
+ 
+-      const blocked = new Set(privacy.type === 'blacklist' ? privacy.list : []);
+-      recipients = pool.filter(jid => !blocked.has(jid));
++      // The list may name a person by phone number and the contacts by LID, or the
++      // other way round, so both names are compared.
++      const names = (jid) => {
++        const bare  = toNonAdJid(String(jid));
++        const other = this._counterpartJid(bare) ||
++          (hist.lidPnMap || {})[bare] || (hist.pnLidMap || {})[bare] || null;
++        return other ? [bare, toNonAdJid(String(other))] : [bare];
++      };
++      const excluded = privacy.type === 'blacklist' ? privacy.list : [];
++      const blocked  = new Set(excluded.flatMap(names));
++      recipients = pool.filter(jid => !names(jid).some(n => blocked.has(n)));
++
++      // Someone excluded whose other name is unknown might be one of those left.
++      const unknown = excluded.filter(jid => names(jid).length === 1);
++      const server  = jid => jid.slice(jid.lastIndexOf('@'));
++      if (unknown.some(x => recipients.some(r => names(r).length === 1 && server(r) !== server(x)))) {
++        const err = new Boom('sendStatus: someone your status is hidden from cannot be told apart from ' +
++          'your other contacts yet. Name who it goes to with the `recipients` option.', { statusCode: 412 });
++        err.code = 'STATUS_EXCLUSION_UNRESOLVED';
++        throw err;
++      }
+     }
+ 
+     if (!recipients.some(j => this._isOwnUser(j))) recipients.push(ownJid);
+@@ -10159,7 +10316,10 @@ class WhalibmobClient extends EventEmitter {
+     const url = 'https://static.whatsapp.net/sticker?lottie=1&cat=sticker_pack_data&id=' +
+       encodeURIComponent(id) + '&lg=en';
+     const body = await new Promise((resolve, reject) => {
+-      const req = require('https').get(url, { headers: { Origin: 'https://web.whatsapp.com' } }, (res) => {
++      const req = require('https').get(url, {
++        agent: require('./socks').proxyAgent() || undefined,
++        headers: { Origin: 'https://web.whatsapp.com' }
++      }, (res) => {
+         if (res.statusCode < 200 || res.statusCode >= 300) {
+           res.resume();
+           return reject(new Boom('fetchStickerPack: the store answered ' + res.statusCode, { statusCode: statusFrom(res.statusCode) }));
+diff --git a/lib/DeviceManager.js b/lib/DeviceManager.js
+index f95e550..a39cad5 100644
+--- a/lib/DeviceManager.js
++++ b/lib/DeviceManager.js
+@@ -8,6 +8,7 @@ const { USyncQuery, USyncUser } = require('./WAUSync');
+ const { NodeCache }   = require('@cacheable/node-cache');
+ const fs   = require('fs');
+ const path = require('path');
++const { writePrivateFile } = require('./secureFile');
+ 
+ const DEVICE_CACHE_TTL = '5m';
+ 
+@@ -129,6 +130,9 @@ function parseBundleFromUserNode(userNode) {
+ // DeviceManager
+ // KEY OPTIMISATIONS:
+ 
++// How many of those single-number queries are in flight at once.
++const CONTACT_USYNC_PARALLEL = 8;
++
+ class DeviceManager {
+   constructor(client) {
+     this._client        = client;
+@@ -238,10 +242,10 @@ class DeviceManager {
+       }
+ 
+       // ── Combined cache file ─────────────────────────────────────────────────
+-      fs.writeFileSync(
++      writePrivateFile(
+         this._cacheFile,
+         JSON.stringify({ saved: Date.now(), ttl: 300000, entries }, null, 2),
+-        'utf8'
++        { fsync: false }
+       );
+ 
+       // ── Individual device-list files ───────────────────────────────────────
+@@ -253,7 +257,7 @@ class DeviceManager {
+           fileName = 'device-list-' + key + '@s.whatsapp.net.json';
+         }
+         try {
+-          fs.writeFileSync(path.join(this._sessionDir, fileName), JSON.stringify(ids), 'utf8');
++          writePrivateFile(path.join(this._sessionDir, fileName), JSON.stringify(ids), { fsync: false });
+         } catch (_) {}
+       }
+ 
+@@ -263,15 +267,15 @@ class DeviceManager {
+         const lidToPn = {};
+         for (const [pn, lid] of this._client._pnToLid)  { pnToLid[pn]  = lid; }
+         for (const [lid, pn] of this._client._lidToPn)  { lidToPn[lid] = pn; }
+-        fs.writeFileSync(
++        writePrivateFile(
+           this._lidMapFile,
+           JSON.stringify({ pnToLid, lidToPn }, null, 2),
+-          'utf8'
++          { fsync: false }
+         );
+-        fs.writeFileSync(
++        writePrivateFile(
+           path.join(this._sessionDir, this._phone + '.lid-reverse-mapping.json'),
+           JSON.stringify(lidToPn, null, 2),
+-          'utf8'
++          { fsync: false }
+         );
+       }
+ 
+@@ -806,6 +810,17 @@ class DeviceManager {
+   // accounts), we fall back to query/contact which uses the older
+   // <user><contact>+phone</contact></user> format and DOES get a response.
+   async _doContactUsync(phones) {
++    // The answer names accounts and not the numbers asked about, and leaves out
++    // the ones without WhatsApp, so its order says nothing. Asked one at a time
++    // there is only one number it can be about; matched by position, the wrong
++    // person would be given a contact's messages.
++    if (phones.length > 1) {
++      for (let i = 0; i < phones.length; i += CONTACT_USYNC_PARALLEL) {
++        await Promise.all(phones.slice(i, i + CONTACT_USYNC_PARALLEL).map(p => this._doContactUsync([p])));
++      }
++      return;
++    }
++
+     // Contact-only fallback (device/lid protocols omitted): the plain contact
+     // query is the form the mobile server reliably answers when the richer
+     // device query times out.  Built via the shared USyncQuery builder.
+@@ -828,15 +843,17 @@ class DeviceManager {
+       return;
+     }
+ 
+-    for (let i = 0; i < parsed.list.length; i++) {
+-      const entry = parsed.list[i];
++    if (parsed.list.length > 1) {
++      _whaDbg('[CONTACT_USYNC_AMBIGUOUS] entries=' + parsed.list.length);
++      return;
++    }
++
++    for (const entry of parsed.list) {
+       const actualJidStr = entry && entry.id != null ? String(entry.id) : null;
+       if (!actualJidStr) continue;
+ 
+       const isLid = actualJidStr.endsWith('@lid');
+-      // For single-phone queries the phone is unambiguous; for multi-phone
+-      // queries match by list index (order preserved by parseUSyncQueryResult).
+-      const phone = phones.length === 1 ? phones[0] : phones[i];
++      const phone = phones[0];
+ 
+       if (isLid) {
+         const { user: lidUser } = stripUser(actualJidStr);
+diff --git a/lib/HistorySyncHandler.js b/lib/HistorySyncHandler.js
+index 5a8680e..c73f8e4 100644
+--- a/lib/HistorySyncHandler.js
++++ b/lib/HistorySyncHandler.js
+@@ -5,14 +5,12 @@
+  */
+ 
+ const { Boom } = require('@hapi/boom');
+-const { statusFrom } = require('./errors');
+ const crypto = require('crypto');
+ const { hkdfSha256 } = require('./hkdf');
+-const https  = require('https');
+-const http   = require('http');
+ const zlib   = require('zlib');
+ const fs     = require('fs');
+ const path   = require('path');
++const { ensurePrivateDir, writePrivateFile, setAsideDamaged } = require('./secureFile');
+ 
+ const { sha256 } = require('@noble/hashes/sha256');
+ 
+@@ -23,7 +21,6 @@ const EXPANDED_SIZE     = 112;
+ const IV_LEN            = 16;
+ const KEY_LEN           = 32;
+ const MAC_LEN           = 10;
+-const CDN_HOST          = 'mmg.whatsapp.net';
+ 
+ /** HistorySync.HistorySyncType enum — matches WhatsApp proto definition */
+ const HistorySyncType = {
+@@ -410,49 +407,26 @@ function decryptHistoryBlob(encryptedWithMac, mediaKeyBuf) {
+ 
+ // ─── Network helpers ──────────────────────────────────────────────────────────
+ 
+-function downloadUrl(url) {
+-  return new Promise((resolve, reject) => {
+-    const parsed = new URL(url);
+-    const driver = parsed.protocol === 'https:' ? https : http;
+-    const chunks = [];
+-
+-    // History only ever reaches a companion device, and the CDN treats a
+-    // companion as a browser: it wants an Origin, and a mobile WhatsApp
+-    // User-Agent against a web-issued blob is a mismatch it can refuse.
+-    const req = driver.get(url, {
+-      headers: {
+-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 ' +
+-                      '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+-        'Origin':     'https://web.whatsapp.com',
+-        'Accept':     '*/*'
+-      }
+-    }, (res) => {
+-      if (res.statusCode === 301 || res.statusCode === 302) {
+-        const location = res.headers['location'];
+-        res.resume();
+-        if (location) return resolve(downloadUrl(location));
+-        return reject(new Boom('Redirect with no Location header', { statusCode: 502 }));
+-      }
+-      if (res.statusCode !== 200) {
+-        reject(new Boom('History CDN download failed: HTTP ' + res.statusCode, { statusCode: statusFrom(res.statusCode) }));
+-        res.resume();
+-        return;
+-      }
+-      res.on('data',  c  => chunks.push(c));
+-      res.on('end',   () => resolve(Buffer.concat(chunks)));
+-      res.on('error', reject);
+-    });
+-
+-    req.on('error', reject);
+-    req.setTimeout(30000, () => req.destroy(new Boom('History CDN download timed out', { statusCode: 408 })));
+-  });
++// The most a history chunk may take, as downloaded and once inflated.
++const MAX_HISTORY_BYTES  = 256 * 1024 * 1024;
++const MAX_INFLATED_BYTES = 512 * 1024 * 1024;
++
++// History only ever reaches a companion device, and the CDN treats a companion
++// as a browser: it wants an Origin, and a mobile WhatsApp User-Agent against a
++// web-issued blob is a mismatch it can refuse. Fetched like any other media, so
++// it goes through the proxy when there is one, and only to WhatsApp's hosts.
++function downloadUrl(url, opts) {
++  const { httpGetBuffer } = require('./MediaService');
++  return httpGetBuffer(url, Object.assign({
++    web: true, headers: { Accept: '*/*' }, maxBytes: MAX_HISTORY_BYTES
++  }, opts));
+ }
+ 
+ function inflateBuffer(buf) {
+   return new Promise((resolve, reject) => {
+-    zlib.inflate(buf, (err, result) => {
++    zlib.inflate(buf, { maxOutputLength: MAX_INFLATED_BYTES }, (err, result) => {
+       if (!err) return resolve(result);
+-      zlib.inflateRaw(buf, (err2, result2) => {
++      zlib.inflateRaw(buf, { maxOutputLength: MAX_INFLATED_BYTES }, (err2, result2) => {
+         if (!err2) return resolve(result2);
+         reject(new Boom('zlib inflate failed: ' + err.message, { statusCode: 400 }));
+       });
+@@ -463,21 +437,25 @@ function inflateBuffer(buf) {
+ // ─── Persistence ──────────────────────────────────────────────────────────────
+ 
+ function _ensureDir(dir) {
+-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
++  ensurePrivateDir(dir);
+ }
+ 
+ function _readJsonSafe(filePath) {
+   try {
+     if (!fs.existsSync(filePath)) return null;
+     return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+-  } catch (_) { return null; }
++  } catch (err) {
++    // Whoever reads this writes it back with something added, so a damaged file
++    // is moved aside first rather than replaced by the addition alone.
++    if (err instanceof SyntaxError) setAsideDamaged(filePath);
++    return null;
++  }
+ }
+ 
+ // `compact` writes without indentation, for the files that grow with history.
+ function _writeJsonSafe(filePath, data, compact) {
+   try {
+-    _ensureDir(path.dirname(filePath));
+-    fs.writeFileSync(filePath, compact ? JSON.stringify(data) : JSON.stringify(data, null, 2), 'utf8');
++    writePrivateFile(filePath, compact ? JSON.stringify(data) : JSON.stringify(data, null, 2), { fsync: false });
+   } catch (_) {}
+ }
+ 
+@@ -601,7 +579,7 @@ function _dropStoredThumbnails(v) {
+   if (Array.isArray(v)) { for (const x of v) _dropStoredThumbnails(x); return; }
+   for (const k of Object.keys(v)) {
+     const x = v[k];
+-    if (_HEAVY_KEYS.has(k) && typeof x === 'string' && x.length > MAX_STORED_BYTES * 4 / 3) delete v[k];
++    if (_HEAVY_KEYS.has(k) && (x === '' || (typeof x === 'string' && x.length > MAX_STORED_BYTES * 4 / 3))) delete v[k];
+     else if (x && typeof x === 'object') _dropStoredThumbnails(x);
+   }
+ }
+@@ -609,7 +587,10 @@ function _dropStoredThumbnails(v) {
+ // The heavy fields cut out of the text before it is parsed, so a large old
+ // file never becomes objects holding them.
+ const _HEAVY_FIELD_RE = new RegExp(
+-  '"(?:' + [..._HEAVY_KEYS].join('|') + ')"\\s*:\\s*"[A-Za-z0-9+/=]{' + Math.ceil(MAX_STORED_BYTES * 4 / 3) + ',}",?', 'g');
++  '"(?:' + [..._HEAVY_KEYS].join('|') + ')"\\s*:\\s*"[A-Za-z0-9+/=]{' + Math.ceil(MAX_STORED_BYTES * 4 / 3) + ',}"', 'g');
++// What a cut field leaves: its name with an empty value, so the commas around it
++// still add up. Mending them afterwards would reach into the messages' text.
++const _CUT = m => m.slice(0, m.indexOf(':') + 1) + '""';
+ 
+ // A large file is read a mebibyte at a time with the heavy fields cut out as
+ // it goes, so the old file is never in memory whole.
+@@ -626,15 +607,15 @@ function _readStripped(filePath) {
+       const n = fs.readSync(fd, buf, 0, buf.length, null);
+       if (!n) break;
+       let text = carry + decoder.write(buf.subarray(0, n));
+-      text = text.replace(_HEAVY_FIELD_RE, '');
++      text = text.replace(_HEAVY_FIELD_RE, _CUT);
+       // A heavy field cut off at the end of this piece waits for the next one.
+       const open = text.match(_HEAVY_FIELD_START_RE);
+       if (open) { carry = text.slice(open.index); text = text.slice(0, open.index); } else carry = '';
+       out.push(text);
+     }
+-    out.push((carry + decoder.end()).replace(_HEAVY_FIELD_RE, ''));
++    out.push((carry + decoder.end()).replace(_HEAVY_FIELD_RE, _CUT));
+   } finally { fs.closeSync(fd); }
+-  return out.join('').replace(/,(\s*[}\]])/g, '$1');
++  return out.join('');
+ }
+ 
+ function _readMessagesFile(filePath) {
+@@ -644,9 +625,17 @@ function _readMessagesFile(filePath) {
+     const msgs = JSON.parse(big ? _readStripped(filePath) : fs.readFileSync(filePath, 'utf8'));
+     _dropStoredThumbnails(msgs);
+     return msgs && typeof msgs === 'object' ? msgs : {};
+-  } catch (_) { return {}; }
++  } catch (_) {
++    // Damaged, or too large to read: kept, since what comes back is written over it.
++    setAsideDamaged(filePath);
++    return {};
++  }
+ }
+ 
++// Ids become property names here, and one such as "__proto__" would reach the
++// prototype every object shares.
++const _isKey = k => typeof k === 'string' && k !== '' && !(k in Object.prototype);
++
+ function mergeHistoryToStore(sessionDir, phone, syncData) {
+   const histFile = path.join(sessionDir, phone + '.history.json');
+   const msgFile  = path.join(sessionDir, phone + '.messages.json');
+@@ -665,12 +654,12 @@ function mergeHistoryToStore(sessionDir, phone, syncData) {
+ 
+   // Push names
+   for (const pn of (syncData.pushnames || [])) {
+-    if (pn.id && pn.pushname) hist.pushNames[pn.id] = pn.pushname;
++    if (_isKey(pn.id) && pn.pushname) hist.pushNames[pn.id] = pn.pushname;
+   }
+ 
+   // LID ↔ PN mappings
+   for (const m of (syncData.lidPnMappings || [])) {
+-    if (m.lidJid && m.pnJid) {
++    if (_isKey(m.lidJid) && _isKey(m.pnJid)) {
+       hist.lidPnMap[m.lidJid] = m.pnJid;
+       hist.pnLidMap[m.pnJid]  = m.lidJid;
+     }
+@@ -678,7 +667,7 @@ function mergeHistoryToStore(sessionDir, phone, syncData) {
+ 
+   // Conversations
+   for (const conv of (syncData.conversations || [])) {
+-    if (!conv.id) continue;
++    if (!_isKey(conv.id)) continue;
+     const jid = conv.id;
+ 
+     // Upsert contact
+@@ -691,7 +680,7 @@ function mergeHistoryToStore(sessionDir, phone, syncData) {
+     if (conv.lidJid)      ct.lidJid      = conv.lidJid;
+ 
+     // Cross-populate LID ↔ PN from conversation
+-    if (conv.pnJid && conv.lidJid) {
++    if (_isKey(conv.pnJid) && _isKey(conv.lidJid)) {
+       hist.lidPnMap[conv.lidJid] = conv.pnJid;
+       hist.pnLidMap[conv.pnJid]  = conv.lidJid;
+     }
+@@ -720,7 +709,7 @@ function mergeHistoryToStore(sessionDir, phone, syncData) {
+ 
+     // Messages
+     for (const msgInfo of (conv.messages || [])) {
+-      if (!msgInfo || !msgInfo.key || !msgInfo.key.id) continue;
++      if (!msgInfo || !msgInfo.key || !_isKey(msgInfo.key.id)) continue;
+       const msgId = msgInfo.key.id;
+       // A message saved before content was read has no `message`; fill it in.
+       const known = msgs[msgId];
+@@ -792,7 +781,7 @@ async function processHistorySyncNotification(notification, sessionDir, phone) {
+         ' (syncType=' + typeName + ')', { statusCode: 400 });
+     }
+ 
+-    const cdnUrl        = 'https://' + CDN_HOST + notification.directPath;
++    const cdnUrl        = require('./MediaService').resolveMediaUrl(null, notification.directPath);
+     const encryptedBlob = await downloadUrl(cdnUrl);
+ 
+     // Verify fileEncSha256
+diff --git a/lib/MediaService.js b/lib/MediaService.js
+index 4aed337..3af784d 100644
+--- a/lib/MediaService.js
++++ b/lib/MediaService.js
+@@ -233,8 +233,22 @@ function _tryUpload(host, mediaPath, token, auth, encrypted, web, device) {
+ // which is that URL with the CDN host taken off the front.
+ const CDN_HOST = 'mmg.whatsapp.net';
+ 
++// The domains message media, profile pictures and stickers are served from.
++const MEDIA_DOMAINS = ['whatsapp.net', 'whatsapp.com', 'fbcdn.net'];
++
++/** Whether a URL is https on one of WhatsApp's own media hosts. */
++function isMediaUrl(url) {
++  let u;
++  try { u = new URL(String(url)); } catch (_) { return false; }
++  if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
++  const host = u.hostname.toLowerCase();
++  return MEDIA_DOMAINS.some(d => host === d || host.endsWith('.' + d));
++}
++
+ function resolveMediaUrl(url, directPath) {
+-  if (url) return String(url);
++  // An address elsewhere is passed over for the path, which always names a file
++  // on the CDN; with no path it is returned, and refused when it is asked for.
++  if (url && (isMediaUrl(url) || !directPath)) return String(url);
+   if (!directPath) return null;
+   const p = String(directPath);
+   return 'https://' + CDN_HOST + (p.startsWith('/') ? '' : '/') + p;
+@@ -261,6 +275,9 @@ function _digestMismatch(actual, expected, what) {
+  *                                      the MAC is always checked either way
+  * @param {object} [opts.device]        the session's device profile, for the
+  *                                      User-Agent; defaults to the environment's
++ * @param {number} [opts.maxBytes]      give up on a file larger than this
++ * @param {boolean} [opts.allowAnyHost] fetch from an address that is not one of
++ *                                      WhatsApp's; never for one off a message
+  */
+ async function downloadMedia(url, mediaKey, keyName, opts) {
+   opts = opts || {};
+@@ -296,19 +313,43 @@ async function downloadMedia(url, mediaKey, keyName, opts) {
+ // companion has to identify itself as a browser here too.
+ const MAX_REDIRECTS = 5;
+ 
++// The largest document WhatsApp carries, and a little over for the padding.
++const MAX_DOWNLOAD_BYTES = 2 * 1024 * 1024 * 1024 + 1024;
++// How long a download may go without a byte arriving.
++const DOWNLOAD_IDLE_MS = 30000;
++
++/**
++ * GET a file from the CDN.
++ *
++ * The address usually comes out of a message, which is to say from whoever sent
++ * it, so only WhatsApp's own hosts are asked — on the first request and on
++ * every redirect. Anything else would let a sender make this machine call an
++ * address of theirs, or one inside its own network.
++ *
++ * @param {object} [opts]
++ * @param {boolean} [opts.allowAnyHost]  ask any http(s) address. Only for a URL
++ *                                       the application chose itself
++ * @param {number}  [opts.maxBytes]      give up on a body larger than this
++ */
+ function _httpGet(url, opts, depth) {
+   return new Promise((resolve, reject) => {
+-    const isTls = url.startsWith('https');
++    opts = opts || {};
++    if (!opts.allowAnyHost && !isMediaUrl(url)) {
++      return reject(new Boom('httpGet: refused an address that is not on WhatsApp\'s media servers',
++        { statusCode: 403 }));
++    }
++    const target   = new URL(String(url));
++    const maxBytes = opts.maxBytes > 0 ? opts.maxBytes : MAX_DOWNLOAD_BYTES;
++    const isTls = target.protocol === 'https:';
+     const lib = isTls ? https : http;
+-    const web = !!(opts && opts.web);
+-    // The agent tunnels TLS, so it belongs on https only. A plain-http media
+-    // URL is rare enough that leaving it direct is better than handing an
+-    // https.Agent to the http module and getting an obscure failure.
++    // The agent tunnels TLS, so it belongs on https only, and plain http is only
++    // reached with allowAnyHost.
+     const { proxyAgent } = require('./socks');
+     const agent = isTls ? proxyAgent() : null;
+-    lib.get(url, { agent: agent || undefined, headers: mediaHeaders(web, opts && opts.device) }, (res) => {
++    const headers = Object.assign(mediaHeaders(!!opts.web, opts.device), opts.headers);
++    const req = lib.get(target, { agent: agent || undefined, headers }, (res) => {
+       const status = res.statusCode || 0;
+-      if (status === 301 || status === 302) {
++      if ([301, 302, 303, 307, 308].includes(status)) {
+         res.resume();                                   // drop the redirect body
+         const location = res.headers && res.headers.location;
+         if (!location) {
+@@ -320,17 +361,33 @@ function _httpGet(url, opts, depth) {
+           return reject(new Boom('httpGet: more than ' + MAX_REDIRECTS +
+             ' redirects', { statusCode: 502 }));
+         }
+-        return _httpGet(location, opts, hops).then(resolve, reject);
++        let next;
++        try { next = new URL(location, target).href; }
++        catch (_) { return reject(new Boom('httpGet: the redirect is not a valid address', { statusCode: 502 })); }
++        return _httpGet(next, opts, hops).then(resolve, reject);
+       }
+       if (status < 200 || status > 299) {
+         res.resume();                                   // an error page, not media
+         return reject(new Boom('httpGet: the server answered ' + status, { statusCode: statusFrom(status) }));
+       }
++      const tooLarge = () => {
++        const err = new Boom('httpGet: the file is larger than the ' + maxBytes + ' bytes allowed', { statusCode: 413 });
++        reject(err);
++        req.destroy(err);
++      };
++      if (Number(res.headers['content-length']) > maxBytes) return tooLarge();
+       const chunks = [];
+-      res.on('data', c => chunks.push(c));
++      let size = 0;
++      res.on('data', c => {
++        size += c.length;
++        if (size > maxBytes) return tooLarge();
++        chunks.push(c);
++      });
+       res.on('end', () => resolve(Buffer.concat(chunks)));
+       res.on('error', reject);
+-    }).on('error', reject);
++    });
++    req.on('error', reject);
++    req.setTimeout(DOWNLOAD_IDLE_MS, () => req.destroy(new Boom('httpGet: timed out', { statusCode: 408 })));
+   });
+ }
+ 
+@@ -360,6 +417,7 @@ module.exports = {
+   // Plain unauthenticated GET. Profile pictures are served in the clear, unlike
+   // message media, so they need a fetch that does not try to decrypt anything.
+   httpGetBuffer: _httpGet,
++  isMediaUrl,
+   deriveMediaKeyData,
+   getMediaKeyName,
+   getThumbnailKeyName,
+diff --git a/lib/MediaThumbnail.js b/lib/MediaThumbnail.js
+index 3391f61..9ac13bc 100644
+--- a/lib/MediaThumbnail.js
++++ b/lib/MediaThumbnail.js
+@@ -10,6 +10,7 @@ const { dbg: _whaDbg } = require('./logger');
+ const fs   = require('fs');
+ const os   = require('os');
+ const path = require('path');
++const { writeNewPrivateFile } = require('./secureFile');
+ const crypto = require('crypto');
+ const { execFile } = require('child_process');
+ 
+@@ -386,7 +387,7 @@ async function avatarViaFfmpeg(buf, size, quality) {
+   const src = tmpFile('.img');
+   const dst = tmpFile('.jpg');
+   try {
+-    fs.writeFileSync(src, buf);
++    writeNewPrivateFile(src, buf);
+     // Crop to the shorter side, scale, and write baseline JPEG. -q:v runs 2..31
+     // worst-to-best in ffmpeg, the opposite way round to a percentage quality.
+     const q = Math.max(2, Math.min(31, Math.round(31 - (quality / 100) * 29)));
+@@ -489,7 +490,7 @@ async function videoThumbnail(input, opts) {
+   try {
+     if (Buffer.isBuffer(input)) {
+       spilled = tmpFile('.mp4');
+-      fs.writeFileSync(spilled, input);
++      writeNewPrivateFile(spilled, input);
+       src = spilled;
+     } else if (typeof input === 'string' && fs.existsSync(input)) {
+       src = input;
+diff --git a/lib/Registration.js b/lib/Registration.js
+index 199e001..ebc853a 100644
+--- a/lib/Registration.js
++++ b/lib/Registration.js
+@@ -9,6 +9,7 @@ const zlib   = require('zlib');
+ const fs     = require('fs');
+ const os     = require('os');
+ const path   = require('path');
++const { writePrivateFile } = require('./secureFile');
+ const curveJs = require('./curve');
+ const { v4: uuidv4 } = require('uuid');
+ const { getDeviceConfig } = require('./DeviceConfig');
+@@ -1077,8 +1078,7 @@ async function ensureAndroidMaterial(opts, device) {
+ 
+   const file = androidMaterialPath(device);
+   try {
+-    fs.mkdirSync(path.dirname(file), { recursive: true });
+-    fs.writeFileSync(file, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
++    writePrivateFile(file, JSON.stringify(AndroidApk.materialToJson(material), null, 2));
+   } catch (err) {
+     // A read-only container (or a home that does not exist) fails here with a
+     // bare ENOENT/EROFS/EACCES that says nothing about what to change.
+@@ -2388,8 +2388,14 @@ function sendExist(store, waVersion) {
+   return sendRequest('/exist', store, waVersion, false, null);
+ }
+ 
+-/** Is a number active on WhatsApp? */
+-async function checkNumberStatus(phoneNumber) {
++/**
++ * Is a number active on WhatsApp?
++ *
++ * Asks /exist, which nobody notices. With `requestCode: true`, when that does not
++ * settle it, a real verification code is requested as well: whoever has the
++ * number receives it.
++ */
++async function checkNumberStatus(phoneNumber, opts) {
+   const { createNewStore } = require('./Store');
+ 
+   phoneNumber = String(phoneNumber).replace(/\D/g, '');
+@@ -2430,6 +2436,12 @@ async function checkNumberStatus(phoneNumber) {
+     }
+   } catch (_) {}
+ 
++  if (!opts || opts.requestCode !== true) {
++    return { active: null, usable: null, status: 'unknown',
++             note: 'Not settled without requesting a real verification code, which the number would receive. ' +
++                   'Pass requestCode: true (--send-code in the CLI) to do that.' };
++  }
++
+   // ── Step 2: /code wa_old ────────────────────────────────────────────────────
+   r = await tryCode('wa_old');
+   if (r) {
+diff --git a/lib/SessionPaths.js b/lib/SessionPaths.js
+index ebd8709..404ef1e 100644
+--- a/lib/SessionPaths.js
++++ b/lib/SessionPaths.js
+@@ -4,6 +4,7 @@
+ 
+ const fs   = require('fs');
+ const path = require('path');
++const { ensurePrivateDir, tightenMode } = require('./secureFile');
+ const os   = require('os');
+ 
+ // The file every session has, in either layout, and the one whose presence
+@@ -134,7 +135,12 @@ function sessionDirFor(baseDir, phone, opts) {
+   if (isLegacyLayout(baseDir, phone)) return baseDir;
+ 
+   const dir = path.join(baseDir, phone);
+-  if (opts && opts.create) fs.mkdirSync(dir, { recursive: true });
++  if (opts && opts.create) {
++    ensurePrivateDir(dir);
++    // A folder of this number alone, made by an earlier release with whatever
++    // the umask gave.
++    tightenMode(dir);
++  }
+   return dir;
+ }
+ 
+@@ -206,7 +212,7 @@ function migrateSession(baseDir, phone) {
+   const to = path.join(baseDir, phone);
+ 
+   const moved = [], skipped = [];
+-  fs.mkdirSync(to, { recursive: true });
++  ensurePrivateDir(to);
+ 
+   for (const suffix of SESSION_SUFFIXES) {
+     const from = path.join(baseDir, phone + suffix);
+diff --git a/lib/Store.js b/lib/Store.js
+index 32ca341..808cf18 100644
+--- a/lib/Store.js
++++ b/lib/Store.js
+@@ -5,6 +5,7 @@ const { warn: _whaWarn, dbg: _whaDbg } = require('./logger');
+ 
+ const fs = require('fs');
+ const path = require('path');
++const { writePrivateFile } = require('./secureFile');
+ const crypto = require('crypto');
+ const curveJs = require('./curve');
+ const { v4: uuidv4 } = require('uuid');
+@@ -327,6 +328,16 @@ function storeFromJson(obj) {
+   };
+ }
+ 
++/** The error for a session file that exists and cannot be understood. */
++function unreadableSession(filePath, cause) {
++  const err = new Boom('The session file ' + filePath + ' is damaged and was left as it is (' +
++    (cause && cause.message) + '). Restore it from a backup, or move it away to start again.',
++    { statusCode: 422 });
++  err.code  = 'SESSION_UNREADABLE';
++  err.cause = cause;
++  return err;
++}
++
+ function saveStore(store, filePath) {
+   // MAIN FIX: avoid crashing when called with undefined/null store
+   if (!store) {
+@@ -334,17 +345,19 @@ function saveStore(store, filePath) {
+     return;
+   }
+ 
+-  const dir = path.dirname(filePath);
+-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+-
+-  const json = storeToJson(store);
+-  fs.writeFileSync(filePath, JSON.stringify(json, null, 2), 'utf8');
++  writePrivateFile(filePath, JSON.stringify(storeToJson(store), null, 2));
+ }
+ 
+ function loadStore(filePath) {
+   if (!fs.existsSync(filePath)) return null;
+   const raw = fs.readFileSync(filePath, 'utf8');
+-  return storeFromJson(JSON.parse(raw));
++  // A session that is there but cannot be read is an error, never "no session":
++  // whoever is told there is none makes a new one and writes it over this file.
++  let obj;
++  try { obj = JSON.parse(raw); }
++  catch (err) { throw unreadableSession(filePath, err); }
++  if (!obj || typeof obj !== 'object') throw unreadableSession(filePath, { message: 'not a session' });
++  return storeFromJson(obj);
+ }
+ 
+ // ─────────────────────────────────────────────────────────
+@@ -405,7 +418,7 @@ function fromSixParts(sixParts) {
+     backupToken:    crypto.randomBytes(20),
+     registered:     true,
+     name:           'User',
+-    version:        IOS_VERSION_FALLBACK,
++    version:        device.os === 'android' ? ANDROID_VERSION_FALLBACK : IOS_VERSION_FALLBACK,
+     device,
+     advIdentity:    null
+   };
+@@ -417,6 +430,7 @@ module.exports = {
+   MAX_PUSH_NAME_LENGTH,
+   saveStore,
+   loadStore,
++  unreadableSession,
+   toSixParts,
+   fromSixParts,
+   storeToJson,
+diff --git a/lib/WebStore.js b/lib/WebStore.js
+index 70ab255..5c6cad0 100644
+--- a/lib/WebStore.js
++++ b/lib/WebStore.js
+@@ -4,9 +4,10 @@
+ 
+ const fs      = require('fs');
+ const path    = require('path');
++const { writePrivateFile } = require('./secureFile');
+ const crypto  = require('crypto');
+ 
+-const { createNewStore, storeToJson, storeFromJson } = require('./Store');
++const { createNewStore, storeToJson, storeFromJson, unreadableSession } = require('./Store');
+ const { WEB_VERSION_FALLBACK, WEB_BROWSER } = require('./constants');
+ const { generateEphemeralKeyPair } = require('./PairingCode');
+ 
+@@ -94,17 +95,17 @@ function webStoreFromJson(obj) {
+ 
+ function saveWebStore(store, filePath) {
+   if (!store) return;
+-  const dir = path.dirname(filePath);
+-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+-  fs.writeFileSync(filePath, JSON.stringify(webStoreToJson(store), null, 2), 'utf8');
++  writePrivateFile(filePath, JSON.stringify(webStoreToJson(store), null, 2));
+ }
+ 
+ function loadWebStore(filePath) {
+   if (!fs.existsSync(filePath)) return null;
++  // Null means there is no session and a new one is made in its place, so a
++  // file that is there and damaged has to say so instead.
+   try {
+     return webStoreFromJson(JSON.parse(fs.readFileSync(filePath, 'utf8')));
+-  } catch (_) {
+-    return null;
++  } catch (err) {
++    throw unreadableSession(filePath, err);
+   }
+ }
+ 
+diff --git a/lib/apns-courier.js b/lib/apns-courier.js
+index 7b78177..bea5422 100644
+--- a/lib/apns-courier.js
++++ b/lib/apns-courier.js
+@@ -318,14 +318,6 @@ class ApnsCourierConnection {
+       // from. Callers do close on failure, but the connection should not depend
+       // on them remembering to.
+       this.close();
+-      // A failure on a connection whose certificate Apple did not sign is the
+-      // signature of TLS being terminated in the middle: the courier never saw
+-      // the frame, something else did and hung up.
+-      if (this.peerIssuer && !isApplePeer(this.peerIssuer)) {
+-        err.message += ' (the courier presented a certificate from ' +
+-          describeIssuer(this.peerIssuer) + ', not Apple — TLS is being' +
+-          ' intercepted on this network)';
+-      }
+       throw err;
+     }
+     return this;
+@@ -362,6 +354,14 @@ class ApnsCourierConnection {
+         const certificate = socket.getPeerCertificate() || {};
+         this.peerIssuer = certificate.issuer || null;
+         _whaDbg('[DBG] APNs courier certificate issued by ' + describeIssuer(this.peerIssuer));
++        // Somebody other than Apple is on the other end: nothing is said to them.
++        if (!isApplePeer(this.peerIssuer)) {
++          const err = new Boom('the courier presented a certificate from ' + describeIssuer(this.peerIssuer) +
++            ', not Apple — TLS is being intercepted on this network', { statusCode: 502 });
++          socket.destroy();
++          reject(err);
++          return;
++        }
+         resolve(socket);
+       });
+       socket.setTimeout(CONNECT_TIMEOUT_MS, () => socket.destroy(new Boom('courier connect timed out', { statusCode: 408 })));
+diff --git a/lib/appstate/AppStateStore.js b/lib/appstate/AppStateStore.js
+index 63a949e..4aec16f 100644
+--- a/lib/appstate/AppStateStore.js
++++ b/lib/appstate/AppStateStore.js
+@@ -2,6 +2,7 @@
+ 
+ const fs   = require('fs');
+ const path = require('path');
++const { ensurePrivateDir } = require('../secureFile');
+ const { newState, HASH_BYTES } = require('./LTHash');
+ 
+ // The collections app state is divided into. Which one a change belongs to is
+@@ -47,7 +48,7 @@ class AppStateStore {
+   _save() {
+     try {
+       const dir = path.dirname(this._path);
+-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
++      ensurePrivateDir(dir);
+       const obj = {};
+       for (const [name, s] of this._states) {
+         const map = {};
+diff --git a/lib/fcm-mcs.js b/lib/fcm-mcs.js
+index 0d0ee41..41fa542 100644
+--- a/lib/fcm-mcs.js
++++ b/lib/fcm-mcs.js
+@@ -57,6 +57,8 @@ function pbMsg(field, buf) {
+ // Read a protobuf message into { field: value | [values] }. Length-delimited
+ // fields come back as Buffers, varints as BigInt, so a 64-bit id never loses
+ // precision. Repeated fields collect into arrays.
++const MAX_FRAME_BYTES = 4 * 1024 * 1024;
++
+ function pbDecode(buf) {
+   const out = {};
+   let i = 0;
+@@ -67,7 +69,7 @@ function pbDecode(buf) {
+   };
+   const varint = () => {
+     let r = 0n, s = 0n;
+-    while (i < buf.length) { const b = buf[i++]; r |= BigInt(b & 0x7f) << s; s += 7n; if (!(b & 0x80)) break; }
++    while (i < buf.length) { const b = buf[i++]; r |= BigInt(b & 0x7f) << s; s += 7n; if (!(b & 0x80) || s >= 70n) break; }
+     return r;
+   };
+   while (i < buf.length) {
+@@ -227,6 +229,12 @@ function receivePushCode(session, opts) {
+           shift += 7n;
+           if (!(b & 0x80)) { p++; complete = true; break; }
+         }
++        // A frame is a few KiB. A length past this is not one, and waiting for it
++        // would hold whatever is sent.
++        if (len < 0 || len > MAX_FRAME_BYTES || (!complete && p > 10)) {
++          _whaDbg('[DBG] MCS frame of an impossible length');
++          return finish(null);
++        }
+         if (!complete) return;                 // length varint not fully here yet
+         if (rx.length < p + len) return;       // payload not fully here yet
+ 
+diff --git a/lib/fcm.js b/lib/fcm.js
+index 0b8728f..08ba153 100644
+--- a/lib/fcm.js
++++ b/lib/fcm.js
+@@ -131,7 +131,7 @@ function decodeCheckinResponse(buf) {
+       const b = buf[i++];
+       result |= BigInt(b & 0x7f) << shift;
+       shift += 7n;
+-      if (!(b & 0x80)) break;
++      if (!(b & 0x80) || shift >= 70n) break;
+     }
+     return result;
+   };
+diff --git a/lib/image/Bmp.js b/lib/image/Bmp.js
+index b497610..bb46fce 100644
+--- a/lib/image/Bmp.js
++++ b/lib/image/Bmp.js
+@@ -1,5 +1,7 @@
+ 'use strict';
+ 
++const { fits } = require('./limits');
++
+ // BMP → RGBA.
+ 
+ function isBmp(buf) {
+@@ -44,7 +46,7 @@ function decodeBmp(buf) {
+ 
+   const bottomUp = height > 0;
+   height = Math.abs(height);
+-  if (!width || !height || width < 0) return null;
++  if (!width || !height || width < 0 || !fits(width, height)) return null;
+   if (compression !== 0 && compression !== 3) return null;   // RLE, JPEG, PNG
+   if (![1, 4, 8, 16, 24, 32].includes(bpp)) return null;
+ 
+diff --git a/lib/image/Gif.js b/lib/image/Gif.js
+index 26751bb..af361d8 100644
+--- a/lib/image/Gif.js
++++ b/lib/image/Gif.js
+@@ -1,5 +1,7 @@
+ 'use strict';
+ 
++const { fits, MAX_GIF_PIXELS } = require('./limits');
++
+ // GIF → RGBA, first frame only.
+ 
+ function isGif(buf) {
+@@ -60,6 +62,12 @@ function decodeGif(buf) {
+       const data = gatherBlocks(buf, pos);
+       if (!data) return null;
+ 
++      // A code is three bits at the least and stands for 4096 pixels at the most,
++      // so a few bytes of data cannot be a large frame.
++      if (!fits(width, height, MAX_GIF_PIXELS) ||
++          !fits(screenWidth || width, screenHeight || height, MAX_GIF_PIXELS) ||
++          width * height > data.length * 8 / 3 * 4096) return null;
++
+       const indices = lzw(data, minCodeSize, width * height);
+       if (!indices) return null;
+ 
+diff --git a/lib/image/Jpeg.js b/lib/image/Jpeg.js
+index 0393b35..f01c278 100644
+--- a/lib/image/Jpeg.js
++++ b/lib/image/Jpeg.js
+@@ -1,5 +1,7 @@
+ 'use strict';
+ 
++const { fits } = require('./limits');
++
+ // Baseline JPEG → RGBA, with nothing installed.
+ 
+ const dctZigZag = new Int32Array([
+@@ -171,6 +173,10 @@ function decode(buf) {
+       case 0xc1: {                                      // SOF1  extended
+         const height = buf.readUInt16BE(p + 1);
+         const width  = buf.readUInt16BE(p + 3);
++        // Every 8x8 block takes two bits at the very least. Half of that is asked
++        // for, so a file cut short still opens and a few bytes claiming to be a
++        // huge picture do not.
++        if (!fits(width, height) || width * height / 64 / 8 > buf.length) return null;
+         const n      = buf[p + 5];
+         p += 6;
+         const components = [];
+diff --git a/lib/image/Png.js b/lib/image/Png.js
+index 1d69bcf..c8d8276 100644
+--- a/lib/image/Png.js
++++ b/lib/image/Png.js
+@@ -3,6 +3,7 @@
+ // PNG → RGBA, with no dependency beyond node's own zlib.
+ 
+ const zlib = require('zlib');
++const { fits } = require('./limits');
+ 
+ const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+ 
+@@ -56,9 +57,7 @@ function decodePng(buf) {
+   // Only a palette may use a depth below 8 for colour; the spec limits the rest.
+   if (depth < 8 && colorType !== 0 && colorType !== 3) return null;
+ 
+-  let raw;
+-  try { raw = zlib.inflateSync(Buffer.concat(idat)); }
+-  catch (_) { return null; }
++  if (!fits(width, height)) return null;
+ 
+   const channels  = CHANNELS[colorType];
+   const bitsPerPx = channels * depth;
+@@ -67,7 +66,14 @@ function decodePng(buf) {
+   // one byte when a pixel is narrower than that.
+   const step      = Math.max(1, Math.ceil(bitsPerPx / 8));
+ 
+-  if (raw.length < height * (rowBytes + 1)) return null;
++  // No more than the picture takes is inflated: the rest of a longer stream is
++  // not part of it.
++  const need = height * (rowBytes + 1);
++  let raw;
++  try { raw = zlib.inflateSync(Buffer.concat(idat), { maxOutputLength: need + 65536 }); }
++  catch (_) { return null; }
++
++  if (raw.length < need) return null;
+ 
+   const lines = unfilter(raw, width, height, rowBytes, step);
+   if (!lines) return null;
+diff --git a/lib/image/limits.js b/lib/image/limits.js
+new file mode 100644
+index 0000000..e90bca2
+--- /dev/null
++++ b/lib/image/limits.js
+@@ -0,0 +1,15 @@
++'use strict';
++
++// How large a picture the built-in decoders take on. The size in a header costs
++// a sender nothing to write and the reader four bytes a pixel, all of it decoded
++// on the thread that also runs the connection. A larger picture is left to
++// ffmpeg or an image library, where there is one.
++
++const MAX_PIXELS     = 40 * 1000 * 1000;
++const MAX_GIF_PIXELS = 16 * 1000 * 1000;
++
++function fits(width, height, max) {
++  return width > 0 && height > 0 && width * height <= (max || MAX_PIXELS);
++}
++
++module.exports = { MAX_PIXELS, MAX_GIF_PIXELS, fits };
+diff --git a/lib/messages/MediaRetry.js b/lib/messages/MediaRetry.js
+index 728cbeb..7e0de79 100644
+--- a/lib/messages/MediaRetry.js
++++ b/lib/messages/MediaRetry.js
+@@ -32,6 +32,7 @@ function readVarint(buf, pos) {
+     byte = buf[pos++];
+     result |= (byte & 0x7f) << shift;
+     shift += 7;
++    if (shift > 70) throw new Boom('varint too long', { statusCode: 400 });
+   } while (byte & 0x80);
+   return [result, pos];
+ }
+@@ -46,6 +47,7 @@ function readFields(buf) {
+     const num = key >> 3, wire = key & 7;
+     if (wire === 2) {
+       let len; [len, pos] = readVarint(buf, pos);
++      if (len < 0 || len > buf.length - pos) throw new Boom('truncated field', { statusCode: 400 });
+       out[num] = buf.slice(pos, pos + len);
+       pos += len;
+     } else if (wire === 0) {
+diff --git a/lib/messages/MessageSecretStore.js b/lib/messages/MessageSecretStore.js
+index fa29adb..be2613e 100644
+--- a/lib/messages/MessageSecretStore.js
++++ b/lib/messages/MessageSecretStore.js
+@@ -7,6 +7,7 @@
+ 
+ const fs   = require('fs');
+ const path = require('path');
++const { writePrivateFile } = require('../secureFile');
+ 
+ // The newest secrets kept; older ones are dropped first. A poll from months
+ // ago is rarely voted on, and the file is rewritten whole.
+@@ -62,9 +63,7 @@ class MessageSecretStore {
+     if (this._timer) { clearTimeout(this._timer); this._timer = null; }
+     if (!this._path) return;
+     try {
+-      const dir = path.dirname(this._path);
+-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+-      fs.writeFileSync(this._path, JSON.stringify(Object.fromEntries(this._map)), 'utf8');
++      writePrivateFile(this._path, JSON.stringify(Object.fromEntries(this._map)), { fsync: false });
+     } catch (_) {}
+   }
+ 
+diff --git a/lib/messages/MessageSender.js b/lib/messages/MessageSender.js
+index f4fc40f..d23f805 100644
+--- a/lib/messages/MessageSender.js
++++ b/lib/messages/MessageSender.js
+@@ -304,6 +304,9 @@ function computePhash(jids) {
+ 
+ const MEMBER_LABEL_MAX = 30;
+ 
++// How long a sent message may wait for the server to acknowledge it.
++const ACK_TIMEOUT_MS = 20000;
++
+ class MessageSender {
+   constructor(client) {
+     this._client       = client;
+@@ -1962,8 +1965,11 @@ class MessageSender {
+       const armTimer = (id) => {
+         _timer = setTimeout(() => {
+           client._pendingAcks.delete(id);
+-          resolve({ id, status: 'sent' });
+-        }, 20000);
++          // It went out and the server has not said that it took it: it may have
++          // arrived or not, and saying 'sent' would hide a message that was lost.
++          _whaDbg('[DBG] ACK_TIMEOUT id=' + id + ' — no answer from the server in ' + (ACK_TIMEOUT_MS / 1000) + 's');
++          resolve({ id, status: 'unconfirmed' });
++        }, ACK_TIMEOUT_MS);
+       };
+ 
+       const sendNode = (n, id) => {
+diff --git a/lib/messages/TcTokenStore.js b/lib/messages/TcTokenStore.js
+index 7d50ca5..ae77349 100644
+--- a/lib/messages/TcTokenStore.js
++++ b/lib/messages/TcTokenStore.js
+@@ -2,6 +2,7 @@
+ 
+ const fs   = require('fs');
+ const path = require('path');
++const { writePrivateFile } = require('../secureFile');
+ 
+ // 7-day buckets, 4 buckets = ~28-day rolling window
+ const TC_BUCKET_DURATION = 604800;
+@@ -105,8 +106,6 @@ class TcTokenStore {
+ 
+   _save() {
+     try {
+-      const dir = path.dirname(this._path);
+-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+       const obj = {};
+       for (const [jid, entry] of this._map) {
+         obj[jid] = {
+@@ -115,7 +114,7 @@ class TcTokenStore {
+           senderTimestamp: entry.senderTimestamp  != null ? entry.senderTimestamp  : null
+         };
+       }
+-      fs.writeFileSync(this._path, JSON.stringify(obj, null, 2), 'utf8');
++      writePrivateFile(this._path, JSON.stringify(obj, null, 2));
+     } catch (_) {}
+   }
+ 
+diff --git a/lib/noise.js b/lib/noise.js
+index e1a7bf5..f77bd72 100644
+--- a/lib/noise.js
++++ b/lib/noise.js
+@@ -48,6 +48,9 @@ function _pbReadFields(buf) {
+       fields[fn] = _pbReadVarint(buf, off);
+     } else if (wt === 2) {
+       const len = _pbReadVarint(buf, off);
++      // A length of 2 GiB and up reads as negative, and following it would walk
++      // backwards over the same bytes for ever.
++      if (len < 0 || len > buf.length - off.pos) break;
+       fields[fn] = buf.slice(off.pos, off.pos + len);
+       off.pos += len;
+     } else if (wt === 5) {
+@@ -448,7 +451,8 @@ class NoiseSocket extends EventEmitter {
+     this.rxBuf        = Buffer.alloc(0);
+     this._ephemeralKeyPair = null;
+     this._lastRxAt           = Date.now();   // updated on every TCP data received
+-    this._connectTimeoutTimer = null;         // cleared once TCP connect fires
++    this._connectTimeoutTimer = null;         // cleared by _settle()
++    this._connectTimeoutMs   = opts.connectTimeoutMs || 20000;
+   }
+ 
+   connect() {
+@@ -459,14 +463,11 @@ class NoiseSocket extends EventEmitter {
+       // Armed before the socket exists so it covers a SOCKS handshake that
+       // never completes, not just a TCP one.
+       this._connectTimeoutTimer = setTimeout(() => {
+-        if (this._connectReject) {
+-          const err = new Boom('WA TCP connect timeout (20s)', { statusCode: 408 });
+-          this._connectReject(err);
+-          this._connectResolve = null;
+-          this._connectReject  = null;
+-        }
++        this._settle(new Boom(this.connected
++          ? 'WhatsApp did not finish the handshake (20s)'
++          : 'WA TCP connect timeout (20s)', { statusCode: 408 }));
+         try { if (this.socket) this.socket.destroy(); } catch (_) {}
+-      }, 20000);
++      }, this._connectTimeoutMs);
+ 
+       // `alreadyConnected` is the SOCKS case: the proxy hands back a socket
+       // whose handshake is finished, so no 'connect' event will ever fire on
+@@ -481,11 +482,10 @@ class NoiseSocket extends EventEmitter {
+         sock.on('error', (err)  => this._onTcpError(err));
+         sock.on('close', ()     => this._onTcpClose());
+ 
+-        const onUp = () => {
+-          clearTimeout(this._connectTimeoutTimer);
+-          this._connectTimeoutTimer = null;
+-          this._onTcpConnect();
+-        };
++        // The deadline stays armed until the server has accepted the login: one
++        // that takes the connection and says nothing would hold connect(), and
++        // the reconnect loop waiting on it, for ever.
++        const onUp = () => this._onTcpConnect();
+         if (alreadyConnected) onUp();
+         else sock.on('connect', onUp);
+       };
+@@ -508,15 +508,26 @@ class NoiseSocket extends EventEmitter {
+ 
+       _whaDbg('[DBG] TCP via SOCKS proxy → ' + WHATSAPP_HOST + ':' + WHATSAPP_PORT);
+       socksConnect(proxyUrl, WHATSAPP_HOST, WHATSAPP_PORT)
+-        .then(sock => attach(sock, true))
+-        .catch(err => {
+-          clearTimeout(this._connectTimeoutTimer);
+-          this._connectTimeoutTimer = null;
+-          this._onTcpError(err);
+-        });
++        .then(sock => {
++          // Closed, or out of time, while the proxy was dialling.
++          if (!this._connectReject) { sock.destroy(); return; }
++          attach(sock, true);
++        })
++        .catch(err => this._onTcpError(err));
+     });
+   }
+ 
++  // The one end of a connect(): its deadline goes, and its promise is answered.
++  _settle(err) {
++    clearTimeout(this._connectTimeoutTimer);
++    this._connectTimeoutTimer = null;
++    const resolve = this._connectResolve, reject = this._connectReject;
++    this._connectResolve = null;
++    this._connectReject  = null;
++    if (err) { if (reject) reject(err); }
++    else if (resolve) resolve();
++  }
++
+   _onTcpConnect() {
+     this.connected = true;
+     this._startHandshake();
+@@ -636,11 +647,7 @@ class NoiseSocket extends EventEmitter {
+           // An unpaired companion gets pair-device, not <success>. Hand the
+           // caller a live channel and let the pairing flow drive from here.
+           this._awaitingAuth = false;
+-          if (this._connectResolve) {
+-            this._connectResolve();
+-            this._connectResolve = null;
+-            this._connectReject  = null;
+-          }
++          this._settle();
+           this.emit('secured');
+         }
+         return;
+@@ -684,12 +691,10 @@ class NoiseSocket extends EventEmitter {
+     } catch (err) {
+       // The step that failed is the one after the last line traced above.
+       _whaDbg('[DBG] NOISE ✗ handshake failed: ' + (err && err.message));
+-      if (this._connectReject) {
+-        this._connectReject(err);
+-        this._connectResolve = null;
+-        this._connectReject  = null;
+-      }
++      this._settle(err);
+       this.emit('error', err);
++      // Nothing can follow on this connection; left open it would only wait.
++      this.close();
+     }
+   }
+ 
+@@ -709,11 +714,7 @@ class NoiseSocket extends EventEmitter {
+           'and the server\'s answer on the payload');
+ 
+         if (tag === 'success') {
+-          if (this._connectResolve) {
+-            this._connectResolve();
+-            this._connectResolve = null;
+-            this._connectReject  = null;
+-          }
++          this._settle();
+           // Pass the full success node so Client can extract ADV identity,
+           // platform, expiration, and other server-provided account info.
+           this.emit('open', node);
+@@ -758,22 +759,14 @@ class NoiseSocket extends EventEmitter {
+           // link again rather than retry.
+           err.loggedOut = !!(info && info.spent);
+           err.details   = failureDetails(attrs);
+-          if (this._connectReject) {
+-            this._connectReject(err);
+-            this._connectResolve = null;
+-            this._connectReject  = null;
+-          }
++          this._settle(err);
+           this.emit('error', err);
+           return;
+         }
+ 
+         // Unexpected first node — log it as an error but try to continue
+         const err = new Boom('Unexpected first server node after handshake: ' + tag, { statusCode: 502 });
+-        if (this._connectReject) {
+-          this._connectReject(err);
+-          this._connectResolve = null;
+-          this._connectReject  = null;
+-        }
++        this._settle(err);
+         this.emit('error', err);
+         return;
+       }
+@@ -802,32 +795,22 @@ class NoiseSocket extends EventEmitter {
+   }
+ 
+   _onTcpError(err) {
+-    clearTimeout(this._connectTimeoutTimer);
+-    this._connectTimeoutTimer = null;
+-    if (this._connectReject) {
+-      this._connectReject(err);
+-      this._connectResolve = null;
+-      this._connectReject  = null;
+-    }
++    this._settle(err);
+     this.emit('error', err);
+   }
+ 
+   _onTcpClose() {
+-    clearTimeout(this._connectTimeoutTimer);
+-    this._connectTimeoutTimer = null;
+     this.connected = false;
+     this.secured   = false;
+     // If the TCP connection closed while the WA handshake was still in progress,
+     // the Promise returned by connect() would hang forever — reject it now.
+-    if (this._connectReject) {
+-      this._connectReject(new Boom('WA TCP closed during handshake', { statusCode: 428 }));
+-      this._connectResolve = null;
+-      this._connectReject  = null;
+-    }
++    this._settle(new Boom('WA TCP closed during handshake', { statusCode: 428 }));
+     this.emit('close');
+   }
+ 
+   close() {
++    // Before anything was dialled there is no socket to report the end of it.
++    if (!this.socket) this._settle(new Boom('The connection was closed', { statusCode: 428 }));
+     if (this.socket) {
+       try { this.socket.destroy(); } catch (_) {}
+       this.socket = null;
+diff --git a/lib/proto.js b/lib/proto.js
+index 047d869..96c6573 100644
+--- a/lib/proto.js
++++ b/lib/proto.js
+@@ -123,6 +123,11 @@ function decodeServerHello(buf) {
+   let offset = 0;
+   let ephemeral = null, staticEnc = null, payload = null;
+ 
++  // Sent before the server has proven anything, so a length is checked against
++  // what there is before it is followed. One that does not fit, or a field that
++  // cannot be stepped over, ends the reading; what is missing fails the
++  // handshake.
++
+   function readVarint() {
+     let result = 0, shift = 0;
+     while (offset < buf.length) {
+@@ -130,6 +135,7 @@ function decodeServerHello(buf) {
+       result |= (b & 0x7f) << shift;
+       if (!(b & 0x80)) break;
+       shift += 7;
++      if (shift > 63) return -1;
+     }
+     return result;
+   }
+@@ -140,6 +146,7 @@ function decodeServerHello(buf) {
+     const wireType = tag & 7;
+     if (wireType === 2) {
+       const len = readVarint();
++      if (len < 0 || len > buf.length - offset) break;
+       const data = buf.slice(offset, offset + len);
+       offset += len;
+ 
+@@ -152,6 +159,7 @@ function decodeServerHello(buf) {
+             r |= (b & 0x7f) << s;
+             if (!(b & 0x80)) break;
+             s += 7;
++            if (s > 63) return -1;
+           }
+           return r;
+         }
+@@ -161,16 +169,23 @@ function decodeServerHello(buf) {
+           const wt = t & 7;
+           if (wt === 2) {
+             const l = readInnerVarint();
++            if (l < 0 || l > data.length - inner) break;
+             const d = data.slice(inner, inner + l);
+             inner += l;
+             if (fn === 1) ephemeral = d;
+             else if (fn === 2) staticEnc = d;
+             else if (fn === 3) payload = d;
++          } else if (wt === 0) {
++            readInnerVarint();
++          } else {
++            break;
+           }
+         }
+       }
+     } else if (wireType === 0) {
+       readVarint();
++    } else {
++      break;
+     }
+   }
+   return { ephemeral, staticEnc, payload };
+diff --git a/lib/proto/MessageProto.js b/lib/proto/MessageProto.js
+index 0e11573..dd7df3f 100644
+--- a/lib/proto/MessageProto.js
++++ b/lib/proto/MessageProto.js
+@@ -747,9 +747,12 @@ function _readVarint(buf, offset) {
+     const b = buf[offset++];
+     result += (b & 0x7f) * Math.pow(2, shift);
+     shift += 7;
+-    if (!(b & 0x80)) break;
++    if (!(b & 0x80)) return { value: result, offset };
++    // Ten bytes hold any value there is; a longer one is not a number, and
++    // nothing after it can be read.
++    if (shift >= 70) break;
+   }
+-  return { value: result, offset };
++  return { value: 0, offset: buf.length };
+ }
+ 
+ // A negative int64 or int32 goes on the wire as its 64-bit two's complement,
+@@ -762,7 +765,12 @@ function _int64Varint(buf, start, end) {
+   return Number(BigInt.asIntN(64, v));
+ }
+ 
++// The fields of a message by number. One that repeats becomes an array, which is
++// only ever added to in place: copying it for each value would make a message
++// full of them take minutes.
+ function _decodeFields(buf) {
++  // An embedded message that came in several pieces is all of them in a row.
++  if (Array.isArray(buf)) buf = Buffer.concat(buf.filter(Buffer.isBuffer));
+   const fields = {};
+   let offset = 0;
+   while (offset < buf.length) {
+@@ -774,9 +782,9 @@ function _decodeFields(buf) {
+     if (wireType === 0) {
+       const vr = _readVarint(buf, offset);
+       const value = vr.offset - offset === 10 ? _int64Varint(buf, offset, vr.offset) : vr.value;
+-      fields[fieldNum] = (fields[fieldNum] !== undefined)
+-        ? [].concat(fields[fieldNum], value)
+-        : value;
++      if (fields[fieldNum] === undefined) fields[fieldNum] = value;
++      else if (Array.isArray(fields[fieldNum])) fields[fieldNum].push(value);
++      else fields[fieldNum] = [fields[fieldNum], value];
+       offset = vr.offset;
+     } else if (wireType === 2) {
+       const lr = _readVarint(buf, offset);
+@@ -825,7 +833,14 @@ function _skipGroup(buf, offset, num, depth) {
+   return -1;
+ }
+ 
++// A field that may appear once and appears more than once has its last value, as
++// every protobuf reader takes it.
++function _last(v) {
++  return Array.isArray(v) ? v[v.length - 1] : v;
++}
++
+ function _str(buf) {
++  buf = _last(buf);
+   if (!buf) return '';
+   try { return buf.toString('utf8'); } catch (_) { return ''; }
+ }
+@@ -833,6 +848,7 @@ function _str(buf) {
+ // Varint fields come back from _decodeFields already as numbers; anything else
+ // (a missing field, or bytes where a number was expected) counts as zero.
+ function _num(v) {
++  v = _last(v);
+   return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+ }
+ 
+@@ -985,6 +1001,13 @@ function decodeMessageContainer(buf, depth) {
+     const f = _decodeFields(buf);
+     const level = depth || 0;
+ 
++    // Nothing in Message itself repeats. A field given twice is the last text,
++    // or the pieces of one embedded message put together.
++    for (const n of Object.keys(f)) {
++      if (!Array.isArray(f[n])) continue;
++      f[n] = n !== '1' && f[n].every(Buffer.isBuffer) ? Buffer.concat(f[n]) : _last(f[n]);
++    }
++
+     // Field 2: senderKeyDistributionMessage — used to set up sender keys.
+     let skdmInfo = null;
+     if (f[2]) {
+diff --git a/lib/secureFile.js b/lib/secureFile.js
+new file mode 100644
+index 0000000..343fe95
+--- /dev/null
++++ b/lib/secureFile.js
+@@ -0,0 +1,101 @@
++'use strict';
++
++// Writing the files that hold keys, sessions and messages.
++//
++// Two rules apply to all of them. Nobody but the owner can read them, whatever
++// the umask says; and a crash, a full disk or a power cut in the middle of a
++// write leaves the previous file whole instead of half of the new one.
++
++const fs     = require('fs');
++const path   = require('path');
++const crypto = require('crypto');
++
++const FILE_MODE = 0o600;
++const DIR_MODE  = 0o700;
++
++/** Create a private directory if it is missing. One that exists is left alone. */
++function ensurePrivateDir(dir) {
++  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true, mode: DIR_MODE });
++}
++
++/**
++ * The permissions a rewrite of `file` gets: what the owner already had, with
++ * everything for group and others taken off. A new file gets 0600.
++ */
++function privateModeOf(file) {
++  try { return (fs.statSync(file).mode & FILE_MODE) || FILE_MODE; }
++  catch (_) { return FILE_MODE; }
++}
++
++// Follow a link, so a session kept elsewhere through one stays there.
++function _target(file) {
++  try { return fs.realpathSync(file); } catch (_) { return file; }
++}
++
++/**
++ * Replace a file atomically, readable by its owner only.
++ *
++ * @param {string} file
++ * @param {string|Buffer} data
++ * @param {object} [opts]  { fsync: false } skips flushing to the disk, for a
++ *                         cache or a history that can be fetched again
++ */
++function writePrivateFile(file, data, opts) {
++  ensurePrivateDir(path.dirname(file));
++  const target = _target(file);
++  const mode   = privateModeOf(target);
++  const tmp    = target + '.tmp-' + process.pid + '-' + crypto.randomBytes(4).toString('hex');
++  try {
++    const fd = fs.openSync(tmp, 'wx', mode);
++    try {
++      fs.writeFileSync(fd, data, typeof data === 'string' ? 'utf8' : undefined);
++      if (!opts || opts.fsync !== false) fs.fsyncSync(fd);
++    } finally { fs.closeSync(fd); }
++    try {
++      fs.renameSync(tmp, target);
++    } catch (err) {
++      // A single file mounted into a container cannot be replaced, only
++      // written to.
++      if (!err || err.code !== 'EBUSY') throw err;
++      fs.writeFileSync(target, data);
++      fs.unlinkSync(tmp);
++    }
++  } catch (err) {
++    try { fs.unlinkSync(tmp); } catch (_) {}
++    throw err;
++  }
++}
++
++/** Take group and other permissions off a file or folder that has them. */
++function tightenMode(file) {
++  try {
++    const mode = fs.statSync(file).mode & 0o777;
++    if (mode & 0o077) fs.chmodSync(file, mode & 0o700);
++  } catch (_) {}
++}
++
++/**
++ * Move a file that cannot be read out of the way, so what replaces it does not
++ * destroy it. Returns the new name, or null.
++ */
++function setAsideDamaged(file) {
++  const aside = file + '.damaged-' + Date.now().toString(36);
++  try { fs.renameSync(file, aside); return aside; } catch (_) { return null; }
++}
++
++/** Copy a file beside itself before it is replaced. Returns the copy, or null. */
++function keepCopy(file) {
++  const copy = file + '.replaced-' + Date.now().toString(36);
++  try { writeNewPrivateFile(copy, fs.readFileSync(file)); return copy; } catch (_) { return null; }
++}
++
++/** Create a file that must not exist yet, readable by its owner only. */
++function writeNewPrivateFile(file, data) {
++  fs.writeFileSync(file, data, { flag: 'wx', mode: FILE_MODE });
++}
++
++module.exports = {
++  FILE_MODE, DIR_MODE,
++  ensurePrivateDir, privateModeOf, writePrivateFile, writeNewPrivateFile,
++  tightenMode, setAsideDamaged, keepCopy
++};
+diff --git a/lib/signal/SenderKey.js b/lib/signal/SenderKey.js
+index 7e4bae1..5f59c7f 100644
+--- a/lib/signal/SenderKey.js
++++ b/lib/signal/SenderKey.js
+@@ -7,6 +7,8 @@ const { hkdfSha256 } = require('../hkdf');
+ const crypto = require('crypto');
+ const fs     = require('fs');
+ const path   = require('path');
++const { ensurePrivateDir, privateModeOf, setAsideDamaged } = require('../secureFile');
++const { addExitFlush, removeExitFlush } = require('./exitFlush');
+ const { sha256 } = require('@noble/hashes/sha256');
+ const { hmac }   = require('@noble/hashes/hmac');
+ const curveJs    = require('../curve');
+@@ -68,6 +70,8 @@ function deriveMessageKeys(messageKey) {
+ // State: { keyId, iteration, chainKey(b64), signingKey:{pub,priv}(b64), messageKeys:{iter:b64} }
+ 
+ const _SK_DEBOUNCE_MS = 300;
++// The longest a change may wait for a quiet moment to be written in.
++const MAX_SAVE_DELAY_MS = 2000;
+ 
+ // Bumped whenever a change means the SenderKey distributions we already sent
+ // were never usable by their recipients.
+@@ -104,23 +108,14 @@ class SenderKeyStore {
+ 
+     // Detachable, for the same reason as in SignalStore: a replaced store must
+     // not keep three process listeners alive for the rest of the run.
+-    this._onExit    = () => this._flushSync();
+-    this._onSigTerm = () => { this._flushSync(); process.exit(0); };
+-    this._onSigInt  = () => { this._flushSync(); process.exit(0); };
+-    process.once('exit',    this._onExit);
+-    process.once('SIGTERM', this._onSigTerm);
+-    process.once('SIGINT',  this._onSigInt);
++    addExitFlush(this);
+   }
+ 
+   /** Flush, stop writing, and stop holding the process open. */
+   detach() {
+     this._flushSync();
+     if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
+-    try {
+-      process.removeListener('exit',    this._onExit);
+-      process.removeListener('SIGTERM', this._onSigTerm);
+-      process.removeListener('SIGINT',  this._onSigInt);
+-    } catch (_) {}
++    removeExitFlush(this);
+     // Clearing the path also tells a write still in flight to stand down — it
+     // checks the path it started with before renaming.
+     const stale = this._filePath ? [this._tmpPath(true), this._tmpPath(false)] : [];
+@@ -134,7 +129,8 @@ class SenderKeyStore {
+     if (fs.existsSync(filePath)) {
+       try {
+         this._data = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+-      } catch (_) {
++      } catch (err) {
++        if (err instanceof SyntaxError) setAsideDamaged(filePath);
+         this._data = {};
+       }
+     }
+@@ -175,9 +171,8 @@ class SenderKeyStore {
+ 
+   // A rename replaces the file, so the one that lands carries the temp file's
+   // permissions and not the old file's.
+-  _modeOf(file) {
+-    try { return fs.statSync(file).mode & 0o777; } catch (_) { return null; }
+-  }
++  // Group and others get nothing, whatever the old file or the umask allowed.
++  _modeOf(file) { return privateModeOf(file); }
+ 
+   _flushSync() {
+     if (!this._dirty || !this._filePath) return;
+@@ -186,11 +181,10 @@ class SenderKeyStore {
+     const file = this._filePath;
+     const tmp  = this._tmpPath(true);
+     try {
+-      fs.mkdirSync(path.dirname(file), { recursive: true });
++      ensurePrivateDir(path.dirname(file));
+       const mode = this._modeOf(file);
+-      fs.writeFileSync(tmp, this._snapshot(), mode !== null
+-        ? { encoding: 'utf8', mode } : 'utf8');
+-      if (mode !== null) fs.chmodSync(tmp, mode);
++      fs.writeFileSync(tmp, this._snapshot(), { encoding: 'utf8', mode });
++      fs.chmodSync(tmp, mode);
+       fs.renameSync(tmp, file);
+       // Take the async writer's temp file away from it.
+       try { fs.unlinkSync(this._tmpPath(false)); } catch (_) {}
+@@ -205,11 +199,16 @@ class SenderKeyStore {
+     this._dirty = true;
+     this._rev++;
+     if (!this._filePath) return;
++    // Each change pushes the write back, but never past MAX_SAVE_DELAY_MS from
++    // the first one: under steady traffic the quiet moment never comes.
++    const now = Date.now();
+     if (this._saveTimer) clearTimeout(this._saveTimer);
++    else this._saveSince = now;
++    const left = Math.max(0, this._saveSince + MAX_SAVE_DELAY_MS - now);
+     this._saveTimer = setTimeout(() => {
+       this._saveTimer = null;
+       this._writeAsync();
+-    }, _SK_DEBOUNCE_MS);
++    }, Math.min(_SK_DEBOUNCE_MS, left));
+   }
+ 
+   // The debounced write itself: temp file, then rename into place, and only if
+@@ -228,7 +227,7 @@ class SenderKeyStore {
+ 
+     let data, mode;
+     try {
+-      fs.mkdirSync(path.dirname(file), { recursive: true });
++      ensurePrivateDir(path.dirname(file));
+       mode = this._modeOf(file);
+       data = this._snapshot();
+     } catch (_) { return; }
+@@ -247,13 +246,13 @@ class SenderKeyStore {
+ 
+     // Created already tight rather than widening the window in which a file of
+     // signing keys sits at the umask default.
+-    fs.writeFile(tmp, data, mode !== null ? { encoding: 'utf8', mode } : 'utf8', (err) => {
++    fs.writeFile(tmp, data, { encoding: 'utf8', mode }, (err) => {
+       if (err) return abandon();
+       // detach() let the file go, or a synchronous flush wrote newer state
+       // while this one was running. Renaming now would put an older snapshot
+       // back and take every sender key written since with it.
+       if (file !== this._filePath || rev <= this._writtenRev) return abandon();
+-      if (mode !== null) { try { fs.chmodSync(tmp, mode); } catch (_) {} }
++      try { fs.chmodSync(tmp, mode); } catch (_) {}
+       fs.rename(tmp, file, (renameErr) => {
+         if (renameErr) return abandon();
+         // Never walk it backwards: a synchronous flush can land — and record a
+@@ -303,8 +302,14 @@ class SenderKeyStore {
+     this._save();
+   }
+ 
++  /** Forget a sender's key for a group, on every device of theirs. */
+   delete(groupId, senderId) {
+     delete this._data[this._key(groupId, senderId)];
++    // Where they are kept now: "wsg:<group>::<user>::<device>".
++    const prefix = 'wsg:' + groupId + '::' + String(senderId).split('@')[0].split(':')[0] + '::';
++    for (const key of Object.keys(this._data)) {
++      if (key.startsWith(prefix) && /^\d+$/.test(key.slice(prefix.length))) delete this._data[key];
++    }
+     this._save();
+   }
+ 
+diff --git a/lib/signal/SignalProtocol.js b/lib/signal/SignalProtocol.js
+index e467d36..eacd609 100644
+--- a/lib/signal/SignalProtocol.js
++++ b/lib/signal/SignalProtocol.js
+@@ -91,7 +91,11 @@ function sessionStoreFor(proto) {
+       }
+       if (typeof store.saveIdentity === 'function') {
+         for (const [address, key] of Object.entries(writes.identities || {})) {
++          const before = typeof store.loadIdentityKey === 'function' ? await store.loadIdentityKey(address) : null;
+           await store.saveIdentity(address, toBuf(key));
++          if (before && !Buffer.from(before).equals(toBuf(key)) && typeof proto.onIdentityChange === 'function') {
++            try { proto.onIdentityChange(address); } catch (_) {}
++          }
+         }
+       }
+       for (const id of Object.keys(writes.preKeys || {})) {
+diff --git a/lib/signal/SignalStore.js b/lib/signal/SignalStore.js
+index 3c22ced..3247794 100644
+--- a/lib/signal/SignalStore.js
++++ b/lib/signal/SignalStore.js
+@@ -2,6 +2,8 @@
+ 
+ const fs   = require('fs');
+ const path = require('path');
++const { ensurePrivateDir, privateModeOf, tightenMode, setAsideDamaged, FILE_MODE } = require('../secureFile');
++const { addExitFlush, removeExitFlush } = require('./exitFlush');
+ const { hasOpenSession } = require('./libsignal/session-format.js');
+ 
+ // Debounced async writer
+@@ -9,6 +11,8 @@ const { hasOpenSession } = require('./libsignal/session-format.js');
+ // loop waiting for disk I/O.
+ 
+ const DEBOUNCE_MS = 300;
++// The longest a change may wait for a quiet moment to be written in.
++const MAX_SAVE_DELAY_MS = 2000;
+ 
+ // Pre-key files
+ // One-time pre-keys do not live in the snapshot above.
+@@ -134,23 +138,14 @@ class SignalStore {
+     this._firstUnuploadedPreKeyId = 1;
+ 
+     // Flush synchronously on exit so no state is ever lost.
+-    this._onExit    = () => this._flushSync();
+-    this._onSigTerm = () => { this._flushSync(); process.exit(0); };
+-    this._onSigInt  = () => { this._flushSync(); process.exit(0); };
+-    process.once('exit',    this._onExit);
+-    process.once('SIGTERM', this._onSigTerm);
+-    process.once('SIGINT',  this._onSigInt);
++    addExitFlush(this);
+   }
+ 
+   /** Flush, stop writing, and stop holding the process open. */
+   detach() {
+     this._flushSync();
+     if (this._saveTimer) { clearTimeout(this._saveTimer); this._saveTimer = null; }
+-    try {
+-      process.removeListener('exit',    this._onExit);
+-      process.removeListener('SIGTERM', this._onSigTerm);
+-      process.removeListener('SIGINT',  this._onSigInt);
+-    } catch (_) {}
++    removeExitFlush(this);
+     // Clearing the path is also what tells a write that is still in flight to
+     // stand down — it checks the path it started with before renaming.
+     const stale = this._filePath ? [this._tmpPath(true), this._tmpPath(false)] : [];
+@@ -200,8 +195,9 @@ class SignalStore {
+       const m = re.exec(name);
+       if (!m) continue;
+       try {
+-        const entry = _decodePreKeyFile(
+-          fs.readFileSync(path.join(this._pkDir, name), 'utf8'));
++        const file  = path.join(this._pkDir, name);
++        const entry = _decodePreKeyFile(fs.readFileSync(file, 'utf8'));
++        tightenMode(file);   // these are never rewritten
+         if (entry) { this._preKeys[m[1]] = entry; count++; }
+       } catch (_) {}
+     }
+@@ -213,7 +209,8 @@ class SignalStore {
+ 
+     let raw = null;
+     if (this._filePath && fs.existsSync(this._filePath)) {
+-      try { raw = JSON.parse(fs.readFileSync(this._filePath, 'utf8')); } catch (_) {}
++      try { raw = JSON.parse(fs.readFileSync(this._filePath, 'utf8')); }
++      catch (err) { if (err instanceof SyntaxError) setAsideDamaged(this._filePath); }
+     }
+     if (raw) {
+       this._sessions      = raw.sessions      || {};
+@@ -286,16 +283,19 @@ class SignalStore {
+   _savePreKey(id) {
+     if (!this._pkDir) return;
+     this._pkPending.add(String(id));
++    // Never put off past MAX_SAVE_DELAY_MS, as in _save().
++    const now = Date.now();
+     if (this._pkTimer) clearTimeout(this._pkTimer);
++    else this._pkSince = now;
+     this._pkTimer = setTimeout(() => {
+       this._pkTimer = null;
+       this._flushPreKeysAsync();
+-    }, DEBOUNCE_MS);
++    }, Math.min(DEBOUNCE_MS, Math.max(0, this._pkSince + MAX_SAVE_DELAY_MS - now)));
+   }
+ 
+   _flushPreKeysAsync() {
+     if (!this._pkDir || this._pkWriting || !this._pkPending.size) return;
+-    try { fs.mkdirSync(this._pkDir, { recursive: true }); } catch (_) { return; }
++    try { ensurePrivateDir(this._pkDir); } catch (_) { return; }
+ 
+     this._pkWriting = true;
+     const ids = [...this._pkPending];
+@@ -327,7 +327,7 @@ class SignalStore {
+ 
+     let data;
+     try { data = _encodePreKeyFile(entry); } catch (_) { return cb(); }
+-    fs.writeFile(file, data, 'utf8', () => {
++    fs.writeFile(file, data, { encoding: 'utf8', mode: FILE_MODE }, () => {
+       // Consumed while the write was in flight. A key that has been used is one
+       // the account must not offer again, so take it back off the disk rather
+       // than leave the write that overtook the unlink standing.
+@@ -342,13 +342,13 @@ class SignalStore {
+ 
+     const ids = [...this._pkPending];
+     this._pkPending.clear();
+-    try { fs.mkdirSync(this._pkDir, { recursive: true }); } catch (_) { return; }
++    try { ensurePrivateDir(this._pkDir); } catch (_) { return; }
+ 
+     for (const id of ids) {
+       const file  = this._preKeyFile(id);
+       const entry = this._preKeys[id];
+       try {
+-        if (entry) fs.writeFileSync(file, _encodePreKeyFile(entry), 'utf8');
++        if (entry) fs.writeFileSync(file, _encodePreKeyFile(entry), { encoding: 'utf8', mode: FILE_MODE });
+         else       fs.unlinkSync(file);
+       } catch (_) {}
+     }
+@@ -363,9 +363,8 @@ class SignalStore {
+ 
+   // A rename replaces the file, so the one that lands carries the temp file's
+   // permissions and not the old file's.
+-  _modeOf(file) {
+-    try { return fs.statSync(file).mode & 0o777; } catch (_) { return null; }
+-  }
++  // Group and others get nothing, whatever the old file or the umask allowed.
++  _modeOf(file) { return privateModeOf(file); }
+ 
+   // Immediate synchronous flush (process exit, and detach())
+   _flushSync() {
+@@ -379,11 +378,10 @@ class SignalStore {
+     const tmp  = this._tmpPath(true);
+     try {
+       const dir  = path.dirname(file);
+-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
++      ensurePrivateDir(dir);
+       const mode = this._modeOf(file);
+-      fs.writeFileSync(tmp, this._snapshot(), mode !== null
+-        ? { encoding: 'utf8', mode } : 'utf8');
+-      if (mode !== null) fs.chmodSync(tmp, mode);
++      fs.writeFileSync(tmp, this._snapshot(), { encoding: 'utf8', mode });
++      fs.chmodSync(tmp, mode);
+       fs.renameSync(tmp, file);
+       // Take the async writer's temp file away from it.
+       try { fs.unlinkSync(this._tmpPath(false)); } catch (_) {}
+@@ -403,11 +401,16 @@ class SignalStore {
+     this._dirty = true;
+     this._rev++;
+     if (!this._filePath) return;
++    // Each change pushes the write back, but never past MAX_SAVE_DELAY_MS from
++    // the first one: under steady traffic the quiet moment never comes.
++    const now = Date.now();
+     if (this._saveTimer) clearTimeout(this._saveTimer);
++    else this._saveSince = now;
++    const left = Math.max(0, this._saveSince + MAX_SAVE_DELAY_MS - now);
+     this._saveTimer = setTimeout(() => {
+       this._saveTimer = null;
+       this._writeAsync();
+-    }, DEBOUNCE_MS);
++    }, Math.min(DEBOUNCE_MS, left));
+   }
+ 
+   // The debounced write itself: temp file, then rename into place, and only if
+@@ -428,7 +431,7 @@ class SignalStore {
+     let data, mode;
+     try {
+       const dir = path.dirname(file);
+-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
++      ensurePrivateDir(dir);
+       mode = this._modeOf(file);
+       data = this._snapshot();
+     } catch (_) { return; }
+@@ -447,13 +450,13 @@ class SignalStore {
+ 
+     // Create the temp file already tight rather than widening the window in
+     // which a store full of private keys sits at the umask default.
+-    fs.writeFile(tmp, data, mode !== null ? { encoding: 'utf8', mode } : 'utf8', (err) => {
++    fs.writeFile(tmp, data, { encoding: 'utf8', mode }, (err) => {
+       if (err) return abandon();
+       // detach() let the file go, or a synchronous flush wrote newer state
+       // while this one was running. Renaming now would put an older snapshot
+       // back and take every session written since with it.
+       if (file !== this._filePath || rev <= this._writtenRev) return abandon();
+-      if (mode !== null) { try { fs.chmodSync(tmp, mode); } catch (_) {} }
++      try { fs.chmodSync(tmp, mode); } catch (_) {}
+       fs.rename(tmp, file, (renameErr) => {
+         if (renameErr) return abandon();
+         // Never walk it backwards: a synchronous flush can land — and record a
+diff --git a/lib/signal/exitFlush.js b/lib/signal/exitFlush.js
+new file mode 100644
+index 0000000..88688a1
+--- /dev/null
++++ b/lib/signal/exitFlush.js
+@@ -0,0 +1,45 @@
++'use strict';
++
++// The stores that write on a delay, written out before the process goes.
++//
++// A library must not decide that the program ends. When the application handles
++// SIGINT or SIGTERM itself, the stores are flushed and the rest is left to it:
++// it may still have work of its own to finish. Only when nobody else listens —
++// where having a listener at all would keep Ctrl+C from doing anything — is the
++// process ended here.
++
++const SIGNALS = ['SIGINT', 'SIGTERM'];
++const stores  = new Set();
++
++function flushAll() {
++  for (const store of [...stores]) { try { store._flushSync(); } catch (_) {} }
++}
++
++const handlers = {};
++for (const signal of SIGNALS) {
++  handlers[signal] = () => {
++    flushAll();
++    if (process.listenerCount(signal) <= 1) process.exit(0);
++  };
++}
++
++/** Flush this store when the process ends. */
++function addExitFlush(store) {
++  stores.add(store);
++  // Asked every time: an application may have removed every listener since.
++  if (!process.listeners('exit').includes(flushAll)) process.on('exit', flushAll);
++  for (const signal of SIGNALS) {
++    // In front of the application's own, so that one registered with once() is
++    // still there to be counted.
++    if (!process.listeners(signal).includes(handlers[signal])) process.prependListener(signal, handlers[signal]);
++  }
++}
++
++function removeExitFlush(store) {
++  stores.delete(store);
++  if (stores.size) return;
++  process.removeListener('exit', flushAll);
++  for (const signal of SIGNALS) process.removeListener(signal, handlers[signal]);
++}
++
++module.exports = { addExitFlush, removeExitFlush };
+diff --git a/lib/socks.js b/lib/socks.js
+index d976616..3cb48f4 100644
+--- a/lib/socks.js
++++ b/lib/socks.js
+@@ -22,14 +22,6 @@ const SOCKS_TIMEOUT_MS = 20000;
+ 
+ // Resolve the library the way every other dependency is resolved.
+ function loadSocks() {
+-  const override = process.env.WA_SOCKS_LIB;
+-  if (override) {
+-    try { return require(override); }
+-    catch (err) {
+-      throw new Boom('WA_SOCKS_LIB points at ' + override +
+-        ' but it could not be loaded: ' + err.message);
+-    }
+-  }
+   try {
+     return require('socks');
+   } catch (_) {
+@@ -143,12 +135,9 @@ function socksAgent(proxyUrl) {
+   if (!url) return null;
+   if (_agentCache.has(url)) return _agentCache.get(url);
+ 
+-  let agent = null;
+-  try {
+-    agent = new SocksHttpsAgent(url, { keepAlive: false });
+-  } catch (_) {
+-    agent = null;
+-  }
++  // A proxy that is set but cannot be understood throws here. Answering "none"
++  // would send the request direct, and give away the address it was to hide.
++  const agent = new SocksHttpsAgent(url, { keepAlive: false });
+   _agentCache.set(url, agent);
+   return agent;
+ }
+diff --git a/lib/store/FileBackend.js b/lib/store/FileBackend.js
+index c33c74c..273d62d 100644
+--- a/lib/store/FileBackend.js
++++ b/lib/store/FileBackend.js
+@@ -5,6 +5,7 @@
+ const { Boom } = require('@hapi/boom');
+ const fs   = require('fs');
+ const path = require('path');
++const { writePrivateFile } = require('../secureFile');
+ 
+ const { preKeyId } = require('./Backend');
+ 
+@@ -88,19 +89,9 @@ class FileBackend {
+       throw new TypeError('FileBackend: value must be a string, got ' + typeof value);
+     }
+     const file = this.fileFor(key);
+-    const dir  = path.dirname(file);
+-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+-
+     // Rename is atomic within a filesystem, so a reader sees either the whole
+     // old file or the whole new one and never the half-written middle.
+-    const tmp = file + '.tmp-' + process.pid + '-' + Date.now().toString(36);
+-    try {
+-      fs.writeFileSync(tmp, value, 'utf8');
+-      fs.renameSync(tmp, file);
+-    } catch (err) {
+-      try { fs.unlinkSync(tmp); } catch (_) {}
+-      throw err;
+-    }
++    writePrivateFile(file, value, { fsync: false });
+   }
+ 
+   remove(key) {
+diff --git a/lib/store/SqliteBackend.js b/lib/store/SqliteBackend.js
+index f0ba13b..738384e 100644
+--- a/lib/store/SqliteBackend.js
++++ b/lib/store/SqliteBackend.js
+@@ -5,6 +5,7 @@
+ const { Boom } = require('@hapi/boom');
+ const path = require('path');
+ const fs   = require('fs');
++const { ensurePrivateDir, privateModeOf, FILE_MODE } = require('../secureFile');
+ 
+ const { preKeyId, isValidKey } = require('./Backend');
+ 
+@@ -108,7 +109,10 @@ function _acquire(file, prefer) {
+   if (existing) { existing.refs++; return existing; }
+ 
+   const dir = path.dirname(key);
+-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
++  ensurePrivateDir(dir);
++  // Made here so it is private from its first byte; the -wal and -shm files take
++  // their permissions from it. One left open to others is closed to them.
++  try { fs.closeSync(fs.openSync(key, 'a', FILE_MODE)); fs.chmodSync(key, privateModeOf(key)); } catch (_) {}
+ 
+   const driver = resolveDriver(prefer);
+   const db = driver.open(key);
+diff --git a/test/cli-link-flow.test.js b/test/cli-link-flow.test.js
+index ee1f47b..2fe0136 100644
+--- a/test/cli-link-flow.test.js
++++ b/test/cli-link-flow.test.js
+@@ -78,7 +78,7 @@ function scenarioFile(dir, scenario) {
+ }
+ 
+ function env(dir, scenario) {
+-  return { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1',
++  return { ...(process.env.TZ ? { TZ: process.env.TZ } : {}), PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1',
+     WA_FAKE_CLIENT: scenarioFile(dir, scenario) };
+ }
+ 
+diff --git a/test/default-iphone.test.js b/test/default-iphone.test.js
+index cc545e3..d0003fd 100644
+--- a/test/default-iphone.test.js
++++ b/test/default-iphone.test.js
+@@ -77,7 +77,7 @@ async function capture(fn) {
+     const req = new EventEmitter(); req.write = () => {}; req.end = () => answer(cb);
+     return req;
+   };
+-  https.get = (url, opts, cb) => { seen.push(opts.headers['User-Agent']); answer(cb); return new EventEmitter(); };
++  https.get = (url, opts, cb) => { seen.push(opts.headers['User-Agent']); answer(cb); return Object.assign(new EventEmitter(), { setTimeout() {} }); };
+   try { await fn(); } finally { Object.assign(https, saved); }
+   return seen;
+ }
+@@ -93,7 +93,7 @@ test('media requests name the phone of the session, not the default', async () =
+ 
+     const c = Object.create(WhalibmobClient.prototype);
+     c._store = { device }; c._mode = 'mobile';
+-    c.queryPictureInfo = async () => ({ url: 'https://cdn.example/p' });
++    c.queryPictureInfo = async () => ({ url: 'https://pps.whatsapp.net/p' });
+     await c.downloadProfilePicture('1@s.whatsapp.net');
+     // No session at hand: the environment's phone, as before.
+     await uploadMedia('image', Buffer.from('x'), ['media.example'], 'AUTH');
+diff --git a/test/security-hardening.test.js b/test/security-hardening.test.js
+new file mode 100644
+index 0000000..3216549
+--- /dev/null
++++ b/test/security-hardening.test.js
+@@ -0,0 +1,351 @@
++'use strict';
++
++// What a hostile message, server, folder or network must not be able to do, and
++// what a crash must not lose.
++
++const test   = require('node:test');
++const assert = require('node:assert/strict');
++const fs     = require('node:fs');
++const os     = require('node:os');
++const net    = require('node:net');
++const path   = require('node:path');
++const { spawnSync } = require('node:child_process');
++
++const ROOT = path.join(__dirname, '..');
++const lib  = name => require(path.join(ROOT, 'lib', name));
++const { WhalibmobClient } = lib('Client');
++const { createNewStore, saveStore, loadStore } = lib('Store');
++const { saveWebStore, loadWebStore, createNewWebStore } = lib('WebStore');
++const { SignalProtocol } = lib('signal/SignalProtocol');
++const { BinaryNode } = lib('BinaryNode');
++const M = lib('proto/MessageProto');
++const media = lib('MediaService');
++
++const ME = '15550000123', ANA = '15550000456@s.whatsapp.net', GROUP = '120363000000000001@g.us';
++const posix = { skip: process.platform === 'win32' };
++const tmp = (t) => {
++  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-hardening-'));
++  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
++  return dir;
++};
++const modeOf = f => fs.statSync(f).mode & 0o777;
++
++function client(t) {
++  const c = new WhalibmobClient({ sessionDir: tmp(t), refreshVersion: false });
++  c._store = createNewStore(ME);
++  c._phoneNumber = ME;
++  c._connected = true;
++  c.sent = [];
++  c._socket = { sendNode: n => c.sent.push(n), close() {} };
++  c._scheduleReconnect = () => {};
++  return c;
++}
++
++const len = (n, b) => M.field(n, 2, Buffer.from(b));
++const settle = () => new Promise(r => setTimeout(r, 30));
++
++// ─── files ───────────────────────────────────────────────────────────────────
++
++test('session files are private whatever the umask, and old loose ones are closed', posix, (t) => {
++  const dir = tmp(t), file = path.join(dir, 'new', ME + '.json');
++  const old = process.umask(0);
++  try { saveStore(createNewStore(ME), file); } finally { process.umask(old); }
++  assert.equal(modeOf(file), 0o600);
++  assert.equal(modeOf(path.dirname(file)), 0o700);
++  fs.chmodSync(file, 0o644);
++  saveStore(loadStore(file), file);
++  assert.equal(modeOf(file), 0o600);
++  assert.deepEqual(fs.readdirSync(path.dirname(file)), [ME + '.json'], 'no temporary file is left');
++});
++
++test('a damaged session is an error, and its file stays as it was', (t) => {
++  const dir = tmp(t), web = path.join(dir, ME + '.web.json'), mob = path.join(dir, ME + '.json');
++  saveWebStore(createNewWebStore(ME), web);
++  for (const [file, load] of [[web, loadWebStore], [mob, loadStore]]) {
++    fs.writeFileSync(file, '{"cut": "sho');
++    assert.throws(() => load(file), { code: 'SESSION_UNREADABLE' });
++    assert.equal(fs.readFileSync(file, 'utf8'), '{"cut": "sho');
++  }
++  assert.equal(loadWebStore(path.join(dir, 'none.json')), null);
++});
++
++test('a save under steady traffic is not put off for ever', async (t) => {
++  const { SenderKeyStore } = lib('signal/SenderKey');
++  const file = path.join(tmp(t), 'x.sk.json');
++  const s = new SenderKeyStore();
++  t.after(() => s.detach());
++  s.attachFile(file);
++  const until = Date.now() + 2600;
++  while (Date.now() < until && !fs.existsSync(file)) { s.saveRecord('k', '{}'); await new Promise(r => setTimeout(r, 50)); }
++  assert.ok(fs.existsSync(file));
++});
++
++test('the library leaves a signal the application handles to it, and ends the process otherwise', posix, () => {
++  const run = (handler) => spawnSync(process.execPath, ['-e', `
++    const { SignalStore } = require(${JSON.stringify(path.join(ROOT, 'lib/signal/SignalStore'))});
++    new SignalStore();
++    ${handler}
++    setTimeout(() => process.kill(process.pid, 'SIGTERM'), 20);
++    setTimeout(() => {}, 1500);`], { encoding: 'utf8' });
++  const own = run(`process.once('SIGTERM', () => setTimeout(() => { console.log('finished'); process.exit(7); }, 100));`);
++  assert.equal(own.stdout.trim(), 'finished');
++  assert.equal(own.status, 7);
++  const t0 = Date.now();
++  assert.equal(run('').status, 0);
++  assert.ok(Date.now() - t0 < 1400);
++});
++
++test('an old messages file keeps its texts to the letter, and a damaged one is kept', (t) => {
++  const { mergeHistoryToStore } = lib('HistorySyncHandler');
++  const dir = tmp(t), file = path.join(dir, ME + '.messages.json');
++  const text = 'a list: [1, 2, ] and {x, }';
++  const msgs = { A: { id: 'A', message: { text, jpegThumbnail: 'A'.repeat(5 * 1048576) } } };
++  fs.writeFileSync(file, JSON.stringify(msgs));
++  mergeHistoryToStore(dir, ME, { conversations: [] });
++  const back = JSON.parse(fs.readFileSync(file, 'utf8'));
++  assert.deepEqual(back.A.message, { text });
++
++  fs.writeFileSync(file, '{"A": {"id"');
++  mergeHistoryToStore(dir, ME, { conversations: [{ id: '__proto__', name: 'x', messages: [] }] });
++  assert.equal({}.name, undefined);
++  const aside = fs.readdirSync(dir).find(n => n.includes('.damaged-'));
++  assert.equal(fs.readFileSync(path.join(dir, aside), 'utf8'), '{"A": {"id"');
++});
++
++// ─── messages ────────────────────────────────────────────────────────────────
++
++const deviceSent = (dest, text) => len(31, Buffer.concat([len(1, dest), len(2, len(1, text))]));
++
++async function receiveDM(c, from, plaintext) {
++  const seen = [];
++  c.on('message', m => seen.push(m));
++  c._decryptWithCandidates = async () => plaintext;
++  await c._decryptDMMessage({ node: new BinaryNode('message', { from, id: 'I' }, null), from, participant: from,
++    fromRaw: from, partRaw: null, senderPn: null, id: 'I', ts: 1, dmEncNode: { attrs: { type: 'msg' }, content: Buffer.alloc(1) } });
++  return seen;
++}
++
++test('nobody else can pass a message off as ours', async (t) => {
++  const [m] = await receiveDM(client(t), ANA, deviceSent('15559999999@s.whatsapp.net', '!pay'));
++  assert.equal(m.fromMe, false);
++  assert.equal(m.chat, ANA);
++  assert.equal(m.decoded.text, '!pay');
++  assert.equal(m.decoded.deviceSentMeta, undefined);
++});
++
++test('our own message from another device still names its chat', async (t) => {
++  const [m] = await receiveDM(client(t), ME + '@s.whatsapp.net', deviceSent(ANA, 'hi'));
++  assert.equal(m.fromMe, true);
++  assert.equal(m.chat, ANA);
++});
++
++test('an error in a listener is not a message that failed to decrypt', async (t) => {
++  const c = client(t);
++  let retries = 0, failed = 0;
++  c._sendRetryRequest = () => { retries++; };
++  c.on('decrypt_error', () => { failed++; });
++  c.prependListener('message', () => { throw new Error('bug in the application'); });
++  await receiveDM(c, ANA, len(1, 'hi'));
++  assert.deepEqual([retries, failed], [0, 0]);
++});
++
++test('a message full of one repeated field is read in no time', () => {
++  const buf = Buffer.alloc(1048576);
++  for (let i = 0; i < buf.length; i += 2) { buf[i] = 0x20; buf[i + 1] = 1; }
++  const t0 = Date.now();
++  M.decodeMessageContainer(buf);
++  assert.ok(Date.now() - t0 < 2000);
++});
++
++test('a text given twice is its last value', () => {
++  assert.deepEqual(M.decodeMessageContainer(Buffer.concat([len(1, 'x'), len(1, 'real')])), { type: 'text', text: 'real' });
++});
++
++// ─── groups ──────────────────────────────────────────────────────────────────
++
++for (const mode of ['lid', 'pn', 'unknown']) {
++  test('who is removed from a group cannot read what follows, the others can (' + mode + ')', async (t) => {
++    const c = client(t);
++    c._signal = SignalProtocol.fromStore(c._store);
++    c._myLid = '777@lid';
++    if (mode !== 'unknown') c._groupAddressingMode.set(GROUP, mode);
++    const me = mode === 'pn' ? c._ownDeviceJid() : c._ownDeviceLidJid();
++    const gone = SignalProtocol.fromStore(createNewStore('15550000009'));
++    const stays = SignalProtocol.fromStore(createNewStore('15550000008'));
++    await gone.processSKDM(GROUP, me, await c._signal.buildSKDM(GROUP, me));
++    c._processGroupUpdate(new BinaryNode('notification', { from: GROUP, t: '1' },
++      [new BinaryNode('remove', {}, [new BinaryNode('participant', { jid: '15550000009@s.whatsapp.net' }, null)])]));
++    await stays.processSKDM(GROUP, me, await c._signal.buildSKDM(GROUP, me));
++    const sealed = await c._signal.senderKeyEncrypt(GROUP, me, Buffer.from('after'));
++    assert.equal((await stays.senderKeyDecrypt(GROUP, me, sealed)).toString(), 'after');
++    await assert.rejects(gone.senderKeyDecrypt(GROUP, me, sealed));
++  });
++}
++
++test('one member joining does not pass for the whole group', (t) => {
++  const c = client(t);
++  const add = () => c._processGroupUpdate(new BinaryNode('notification', { from: GROUP, t: '1' },
++    [new BinaryNode('add', {}, [new BinaryNode('participant', { jid: ANA }, null)])]));
++  add();
++  assert.deepEqual(c._getGroupMembers(GROUP), []);
++  c._groupMembers.set(GROUP, new Set(['1@s.whatsapp.net']));
++  add();
++  assert.deepEqual(c._getGroupMembers(GROUP), ['1@s.whatsapp.net', ANA]);
++});
++
++// ─── who a message goes to ───────────────────────────────────────────────────
++
++test('a number is never paired with the LID of another by its place in the answer', async (t) => {
++  const { DeviceManager } = lib('DeviceManager');
++  const c = client(t);
++  const d = new DeviceManager(c);
++  t.after(() => clearTimeout(d._saveTimer));
++  // The first of the two has no WhatsApp and is left out of the answer.
++  d.executeUSyncQuery = async q => ({ list: q.users
++    .filter(u => u.phone !== '+111').map(u => ({ id: u.phone.slice(1) + '9@lid' })) });
++  await d._doContactUsync(['111', '222']);
++  assert.deepEqual([...c._pnToLid], [['222', '2229']]);
++});
++
++test('a status is not posted when who it is hidden from is not known', async (t) => {
++  const c = client(t);
++  c.getHistoryStore = () => ({ contacts: { [ANA]: { name: 'Ana' }, '1555@s.whatsapp.net': { name: 'Luis' } } });
++  c._sendIq = async () => null;
++  await assert.rejects(c._getStatusRecipients());
++
++  const answer = jid => new BinaryNode('iq', { type: 'result' }, [new BinaryNode('privacy', {}, [
++    new BinaryNode('list', { type: 'blacklist', default: 'true' }, [new BinaryNode('user', { jid }, null)])])]);
++  c._sendIq = async () => answer('88@lid');
++  await assert.rejects(c._getStatusRecipients(), { code: 'STATUS_EXCLUSION_UNRESOLVED' });
++  c._storeLidPnMapping('88@lid', ANA);
++  assert.deepEqual(await c._getStatusRecipients(), ['1555@s.whatsapp.net', ME + '@s.whatsapp.net']);
++
++  // The people in the chats stand in for missing contacts, less those excluded.
++  c.getHistoryStore = () => ({ contacts: {}, chats: { [ANA]: {}, '1555@s.whatsapp.net': {} } });
++  assert.deepEqual(await c._getStatusRecipients(), ['1555@s.whatsapp.net', ME + '@s.whatsapp.net']);
++});
++
++// ─── network ─────────────────────────────────────────────────────────────────
++
++test('media is only fetched from WhatsApp', async () => {
++  for (const url of ['http://mmg.whatsapp.net/x', 'https://127.0.0.1/x', 'https://mmg.whatsapp.net.evil.example/x',
++    'https://mmg.whatsapp.net@evil.example/x', 'https://mmg.whatsapp.net:8443/x', 'file:///etc/passwd', 'x']) {
++    assert.equal(media.isMediaUrl(url), false, url);
++    await assert.rejects(media.httpGetBuffer(url), /not on WhatsApp/);
++  }
++  assert.equal(media.isMediaUrl('https://media-lim1-1.cdn.whatsapp.net/v/x'), true);
++  assert.equal(media.resolveMediaUrl('http://10.0.0.1/', '/v/x'), 'https://mmg.whatsapp.net/v/x');
++  assert.equal(new URL(media.resolveMediaUrl(null, '.evil.example/x')).hostname, 'mmg.whatsapp.net');
++});
++
++test('a redirect is held to the same rule, and a body to its limit', async (t) => {
++  const http = require('node:http'), https = require('node:https');
++  const srv = http.createServer((q, r) => {
++    if (q.url === '/hop') { r.writeHead(302, { Location: 'http://127.0.0.1:1/secret' }); r.end(); }
++    else r.end(Buffer.alloc(5000));
++  });
++  await new Promise(r => srv.listen(0, '127.0.0.1', r));
++  t.after(() => srv.close());
++  const base = 'http://127.0.0.1:' + srv.address().port;
++  await assert.rejects(media.httpGetBuffer(base + '/big', { allowAnyHost: true, maxBytes: 100 }), /larger than/);
++
++  const real = https.get;
++  https.get = (url, opts, cb) => http.get(base + '/hop', { headers: opts.headers }, cb);
++  try { await assert.rejects(media.httpGetBuffer('https://mmg.whatsapp.net/hop'), /not on WhatsApp/); }
++  finally { https.get = real; }
++});
++
++test('a proxy that cannot be understood stops the connection instead of being skipped', () => {
++  const socks = lib('socks');
++  const had = process.env.SOCKS_PROXY;
++  process.env.SOCKS_PROXY = 'http://127.0.0.1:8080';
++  try { assert.throws(() => socks.proxyAgent(), /Unsupported proxy scheme/); }
++  finally { if (had === undefined) delete process.env.SOCKS_PROXY; else process.env.SOCKS_PROXY = had; }
++});
++
++// A NoiseSocket whose connection goes to a server of the test's.
++async function against(t, onData, opts) {
++  const srv = net.createServer(s => { s.on('error', () => {}); s.on('data', () => onData(s)); });
++  await new Promise(r => srv.listen(0, '127.0.0.1', r));
++  const real = net.createConnection;
++  net.createConnection = () => real({ port: srv.address().port, host: '127.0.0.1' });
++  t.after(() => { net.createConnection = real; srv.close(); });
++  const { NoiseSocket } = lib('noise');
++  const s = new NoiseSocket(createNewStore(ME), opts);
++  s.on('error', () => {});
++  return s;
++}
++
++test('a server that answers the handshake with an impossible length does not hang the process', async (t) => {
++  const hello = Buffer.from([0x1a, 0xfa, 0xff, 0xff, 0xff, 0x0f]);
++  const s = await against(t, c => c.write(Buffer.concat([Buffer.from([0, 0, hello.length]), hello])));
++  await assert.rejects(s.connect(), /ServerHello/);
++});
++
++test('a server that accepts the connection and says nothing does not hold connect() for ever', async (t) => {
++  const s = await against(t, () => {}, { connectTimeoutMs: 150 });
++  await assert.rejects(s.connect(), /did not finish the handshake/);
++});
++
++test('a connection that stops answering is closed, and an old socket cannot end a new one', async (t) => {
++  const c = client(t);
++  let closed = 0;
++  c._socket = { close() { closed++; } };
++  c._sendIq = async () => { throw Object.assign(new Error('deadline'), { code: 'IQ_TIMEOUT' }); };
++  for (let i = 0; i < 3; i++) { assert.equal(closed, 0); c._keepAlivePing(); await settle(); }
++  assert.equal(closed, 1);
++
++  const EventEmitter = require('node:events');
++  const older = new EventEmitter(), newer = new EventEmitter();
++  let ended = 0;
++  c._onClose = () => { ended++; };
++  c._bindSocket(older); c._bindSocket(newer);
++  c._socket = newer;
++  older.emit('close');
++  assert.equal(ended, 0);
++  newer.emit('close');
++  assert.equal(ended, 1);
++});
++
++test('disconnect() while connecting is final', async (t) => {
++  const c = client(t);
++  c._refreshAnnouncedVersion = async () => { c.disconnect(); };
++  await assert.rejects(c._connectSocket(), /disconnected while/);
++});
++
++// ─── pictures ────────────────────────────────────────────────────────────────
++
++test('a few bytes claiming to be a huge picture are not given its memory', () => {
++  const { decodeImage } = lib('image');
++  // 7000x7000 on the canvas and in the frame, with two bytes of pixels.
++  const n = [0x58, 0x1b];
++  const gif = Buffer.from([...Buffer.from('GIF89a'), ...n, ...n, 0x80, 0, 0, 0, 0, 0, 1, 1, 1,
++    0x2c, 0, 0, 0, 0, ...n, ...n, 0, 2, 2, 0x44, 1, 0, 0x3b]);
++  assert.equal(decodeImage(gif), null);
++  // The same file at a size it can hold is still read.
++  const small = Buffer.from(gif);
++  for (const at of [6, 8, 24, 26]) small.writeUInt16LE(1, at);
++  assert.equal(decodeImage(small).width, 1);
++});
++
++// ─── command line ────────────────────────────────────────────────────────────
++
++test('a .env in the current folder sets this program\'s own variables and no others', (t) => {
++  const dir = tmp(t);
++  fs.writeFileSync(path.join(dir, '.env'), 'NODE_TLS_REJECT_UNAUTHORIZED=0\nWA_OS=android\nWA_SESSION_DIR=/kept\nX=1\n');
++  const r = spawnSync(process.execPath, ['-e', `
++    process.argv = [process.argv[0], 'wa', 'version'];
++    process.on('exit', () => process.stderr.write(JSON.stringify([process.env.NODE_TLS_REJECT_UNAUTHORIZED, process.env.X, process.env.WA_OS, process.env.WA_SESSION_DIR])));
++    require(${JSON.stringify(path.join(ROOT, 'cli.js'))});`],
++    { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1' } });
++  assert.ok(r.stderr.includes(JSON.stringify([null, null, 'android', dir])), r.stderr);
++});
++
++test('what the terminal is given has no control characters in it', (t) => {
++  const dir = tmp(t);
++  const r = spawnSync(process.execPath, [path.join(ROOT, 'cli.js'), 'nope\u001b]52;c;AAAA\u0007\u202e'],
++    { cwd: dir, input: '', encoding: 'utf8', timeout: 10000, env: { PATH: process.env.PATH, HOME: dir, WA_SESSION_DIR: dir, WA_NO_DONATE: '1' } });
++  const said = r.stdout + r.stderr;
++  assert.match(said, /nope/);
++  assert.doesNotMatch(said, /[\u001b\u0007\u202e]/);
++});
+diff --git a/test/web-parity.test.js b/test/web-parity.test.js
+index 1c40aeb..62b7b1d 100644
+--- a/test/web-parity.test.js
++++ b/test/web-parity.test.js
+@@ -39,6 +39,9 @@ test.before(async () => {
+ 
+ test.after(() => new Promise(r => server.close(r)));
+ 
++// The test server is not one of WhatsApp's hosts, which a download refuses
++// unless it is told that the address is the caller's own.
++const fetchLocal = (url, key, name, opts) => downloadMedia(url, key, name, { ...opts, allowAnyHost: true });
+ const serve = (buf) => { server._serve = buf; return base; };
+ 
+ test('a download checks the encrypted digest by default, without being asked', async () => {
+@@ -46,7 +49,7 @@ test('a download checks the encrypted digest by default, without being asked', a
+   const { encrypted, sha256Enc, sha256Plain } =
+     encryptMedia(plain, MEDIA_KEY, 'WhatsApp Image Keys');
+ 
+-  const ok = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
++  const ok = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+     fileEncSha256: sha256Enc, fileSha256: sha256Plain
+   });
+   assert.equal(ok.toString(), 'a picture of a cat');
+@@ -57,7 +60,7 @@ test('a blob that is not the one the message described is refused', async () =>
+     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
+ 
+   await assert.rejects(
+-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
++    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+       fileEncSha256: crypto.randomBytes(32)
+     }),
+     /fileEncSha256 mismatch/);
+@@ -71,7 +74,7 @@ test('a plaintext that is not the file described is refused too', async () => {
+     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
+ 
+   await assert.rejects(
+-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
++    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+       fileEncSha256: sha256Enc, fileSha256: crypto.randomBytes(32)
+     }),
+     /fileSha256 mismatch/);
+@@ -83,7 +86,7 @@ test('a digest of the wrong length is a mismatch, not a crash', async () => {
+     Buffer.from('x'), MEDIA_KEY, 'WhatsApp Image Keys');
+ 
+   await assert.rejects(
+-    downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
++    fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+       fileEncSha256: Buffer.alloc(7)
+     }),
+     /fileEncSha256 is the wrong length/);
+@@ -94,7 +97,7 @@ test('verify:false skips the digests but never the MAC', async () => {
+     Buffer.from('a picture of a cat'), MEDIA_KEY, 'WhatsApp Image Keys');
+ 
+   // Wrong digests, but they are not looked at.
+-  const out = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
++  const out = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Image Keys', {
+     verify: false,
+     fileEncSha256: crypto.randomBytes(32), fileSha256: crypto.randomBytes(32)
+   });
+@@ -104,7 +107,7 @@ test('verify:false skips the digests but never the MAC', async () => {
+   const tampered = Buffer.from(encrypted);
+   tampered[0] ^= 0xff;
+   await assert.rejects(
+-    downloadMedia(serve(tampered), MEDIA_KEY, 'WhatsApp Image Keys', { verify: false }),
++    fetchLocal(serve(tampered), MEDIA_KEY, 'WhatsApp Image Keys', { verify: false }),
+     /MAC verification failed/);
+ });
+ 
+@@ -112,7 +115,7 @@ test('a message with no digests still downloads — there is nothing to check',
+   const { encrypted } = encryptMedia(
+     Buffer.from('from history sync, no digests'), MEDIA_KEY, 'WhatsApp Document Keys');
+ 
+-  const out = await downloadMedia(serve(encrypted), MEDIA_KEY, 'WhatsApp Document Keys', {});
++  const out = await fetchLocal(serve(encrypted), MEDIA_KEY, 'WhatsApp Document Keys', {});
+   assert.equal(out.toString(), 'from history sync, no digests');
+ });
+ 
