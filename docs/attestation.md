@@ -43,8 +43,10 @@ npm install && npm run build                      # → server_with_dependencies
 # attach it to WhatsApp on the device, with the Frida server running there
 frida -U "WhatsApp" -l server_with_dependencies.js
 
-# on the machine running whalibmob — it listens on 1119 (WhatsApp) / 1120 (Business)
-export WA_FRIDA_HOST=192.168.1.50
+# on the machine running whalibmob — it listens on the phone's loopback address,
+# port 1119 (WhatsApp) / 1120 (Business), and is reached over USB
+adb forward tcp:1119 tcp:1119                     # iOS: iproxy 1119 1119
+export WA_FRIDA_HOST=127.0.0.1
 wa registration --request-code 919634847671
 ```
 

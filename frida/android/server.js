@@ -589,7 +589,11 @@ Java.perform(function () {
             }
         })
 
-        server.listen(serverPort, () => {
+        // Loopback only: this answers anyone who can reach it. The computer gets here
+
+        // over USB, with "adb forward" or "iproxy".
+
+        server.listen(serverPort, "127.0.0.1", () => {
             console.log("[*] Server ready on port", serverPort)
         })
     })

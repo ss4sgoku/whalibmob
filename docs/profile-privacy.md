@@ -16,9 +16,10 @@ const result = await checkNumberStatus('919634847671')
 console.log(result.status)
 ```
 
-It asks `/exist` first. When that does not settle it, it requests a real code
-(`wa_old`, then `sms`), so the number may receive a verification message, and
-`not_registered` means an SMS was just sent.
+It asks `/exist` only, and answers `unknown` when that does not settle it. With
+`checkNumberStatus(phone, { requestCode: true })` — `--send-code` in the CLI — it
+then requests a real code (`wa_old`, then `sms`): the number may receive a
+verification message, and `not_registered` means an SMS was just sent.
 
 Check multiple numbers at once while connected:
 

@@ -523,7 +523,8 @@ adb forward tcp:1119 tcp:1119     # Android
 iproxy 1119 1119                  # iOS (libimobiledevice)
 ```
 
-Alternatively, if the phone is on the same Wi-Fi, use its LAN IP directly.
+The script listens on the phone's loopback address only, so it is reached over USB
+this way and not over Wi-Fi: it answers whoever can connect to it.
 
 #### 4. Point whalibmob at it
 

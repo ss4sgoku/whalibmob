@@ -643,7 +643,10 @@ const [def, ...rest] = await client.queryStatusPrivacy()
 
 `contacts` sends to everyone in your address book, `blacklist` to everyone
 except `list`, `whitelist` to `list` only. Your own JID is always included so
-the post reaches your other devices.
+the post reaches your other devices. If the server does not say what the list is,
+or someone on it cannot be told apart from your other contacts (their phone number
+and LID are not known to be the same person), `sendStatus` throws instead of
+posting to them: pass `recipients` to name who it goes to.
 
 Recipients are taken from the named contacts history sync brought; when there
 are none, the people you have chats with stand in. If neither is known,

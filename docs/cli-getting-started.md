@@ -225,9 +225,9 @@ wa>
 
 Possible statuses: `registered` · `registered_blocked` · `not_registered` · `cooldown` · `unknown`
 
-The check is not silent: when the first query does not settle it, it requests a
-real code, over an existing WhatsApp first and then by SMS, so a code can reach
-the number.
+The check is silent: it answers `unknown` when the query does not settle it. Add
+`--send-code` and it then requests a real code, over an existing WhatsApp first and
+then by SMS, so a code can reach the number.
 
 ### CLI Connect
 

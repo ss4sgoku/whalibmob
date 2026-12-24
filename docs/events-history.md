@@ -90,7 +90,7 @@ main().catch(err => { console.error(err.message || err); process.exit(1) })
 | `connection_replaced` | `{ message }` | Another client connected with this session and took it over. The client stops and does not reconnect |
 | `decrypt_error` | `{ id, from, participant, err }` | Failed to decrypt an incoming message |
 | `skdm_error` | `{ group, sender, err }` | A group sender key could not be read, so messages from that sender may not decrypt |
-| `identity_change` | `{ jid, user, ts }` | A contact's identity key changed; every session and identity kept for them was dropped and the next message builds a fresh session. |
+| `identity_change` | `{ jid, user, ts }` | A contact's identity key changed; every session and identity kept for them was dropped and the next message builds a fresh session. With `source: 'session'` it was seen in a message or a key bundle instead of announced by the server, and the new key is already in use. |
 | `session_refresh` | `{ node }` | The server sent another `<success>` on a connection that was already open |
 | `media_conn_error` | Error | The server refused the media connection, so uploads have nowhere to go |
 | `node_error` | `{ tag, node?, err }` | Handling one incoming stanza threw; the connection carries on |

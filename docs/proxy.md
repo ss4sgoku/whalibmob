@@ -57,7 +57,7 @@ Node's `http`/`https` modules ignore proxy environment variables entirely — a 
 
 All of these now go through the proxy.
 
-If `socks` is not installed, or a proxy is unreachable, you get a message saying so rather than a silent failure. With a proxy URL that cannot be parsed, registration and the mobile message socket fail with an error, while the other connections (the version lookups, media, the web socket) go out directly, without the proxy. In the rare case the package lives somewhere `require()` cannot find it, `WA_SOCKS_LIB` takes an absolute path to it.
+If `socks` is not installed, or a proxy is unreachable, you get a message saying so rather than a silent failure. With a proxy URL that cannot be parsed, every connection fails with an error: none goes out directly, without the proxy.
 
 
 ---

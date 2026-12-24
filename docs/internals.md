@@ -140,7 +140,7 @@ wa registration --request-code 919634847671
 ```
 
 The CLI reads `.env` from the **current directory**, not from where whalibmob is
-installed, so `cd` to the directory holding it before running. Whichever way you
+installed, and takes only `WA_*`, `SOCKS_PROXY` and `TOR_PROXY` from it, so `cd` to the directory holding it before running. Whichever way you
 choose, the `DEVICE_IDENTITY` line of the `--debug` output tells you whether it took:
 `ua="WhatsApp/… Android/17 Device/Google-Pixel_8_Pro"`. An `iOS/…` there
 means the variables never arrived, or that the number already has a session.
